@@ -29,7 +29,7 @@ const Manual = () => {
         <h3 style={{ fontSize: '1.2rem', fontWeight: 600, marginTop: '16px', color: 'var(--text-main)' }}>2. Contratos, ITTs e Documentos</h3>
         <p>
           As abas de gerenciamento funcionam de forma semelhante. Você pode adicionar um novo item e vincular um arquivo em PDF.<br/>
-          - <b>Aditivos e Revisões:</b> Caso um contrato sofra aditivo ou uma ITT seja revisada, você não precisa criar um novo registro. Basta clicar no ícone de Adicionar (página com "+") na linha do item para inserir a nova versão e o novo vencimento.<br/>
+          - <b>Aditivos e Atualizações:</b> Contratos e Documentos suportam aditivos/renovações com histórico. Já nas <b>ITTs</b>, não há versionamento: ao editar e enviar um novo arquivo, a versão anterior é substituída e apenas a última versão enviada fica salva.<br/>
           - <b>Download:</b> Clique no ícone de documento azul na tabela para baixar ou visualizar o PDF da última versão. Se não houver arquivo, o botão não será exibido.<br/>
           - <b>Alerta Manual:</b> O ícone de carta amarela dispara um e-mail de alerta na hora para o setor responsável, informando o vencimento.
         </p>

@@ -25,4 +25,6 @@ async function initPragma() {
 
 initPragma();
 
+prisma.initPragma = initPragma;
+
 module.exports = prisma;

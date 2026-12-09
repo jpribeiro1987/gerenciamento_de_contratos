@@ -36,8 +36,11 @@ app.get('/health', (req, res) => res.json({ status: 'ok' }));
 const { initJobs } = require('./services/alertJob');
 const PORT = process.env.PORT || 3000;
 
-initJobs().then(() => {
-  app.listen(PORT, () => {
-    console.log(`Backend server running on port ${PORT}`);
+Promise.resolve()
+  .then(() => ittsRouter.consolidateIttAttachments())
+  .then(() => initJobs())
+  .then(() => {
+    app.listen(PORT, () => {
+      console.log(`Backend server running on port ${PORT}`);
+    });
   });
-});

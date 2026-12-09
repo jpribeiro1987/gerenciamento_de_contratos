@@ -2,11 +2,57 @@ const express = require('express');
 const archiver = require('archiver');
 const path = require('path');
 const fs = require('fs');
+const multer = require('multer');
+const AdmZip = require('adm-zip');
+const prisma = require('../prisma');
+const ittsRouter = require('./itts');
 
 const router = express.Router();
 
-router.get('/', (req, res) => {
+function sleep(ms) {
+  return new Promise(resolve => setTimeout(resolve, ms));
+}
+
+async function removeFileWithRetry(filePath, retries = 5, delayMs = 200) {
+  for (let i = 0; i < retries; i++) {
+    if (!fs.existsSync(filePath)) return;
+    try {
+      fs.unlinkSync(filePath);
+      return;
+    } catch (err) {
+      if ((err.code === 'EBUSY' || err.code === 'EPERM') && i < retries - 1) {
+        await sleep(delayMs);
+      } else {
+        throw err;
+      }
+    }
+  }
+}
+
+async function copyFileWithRetry(src, dest, retries = 5, delayMs = 200) {
+  for (let i = 0; i < retries; i++) {
+    try {
+      fs.copyFileSync(src, dest);
+      return;
+    } catch (err) {
+      if ((err.code === 'EBUSY' || err.code === 'EPERM') && i < retries - 1) {
+        await sleep(delayMs);
+      } else {
+        throw err;
+      }
+    }
+  }
+}
+
+router.get('/', async (req, res) => {
   try {
+    // Garantir que alterações pendentes no WAL sejam gravadas em dev.db antes de compactar
+    try {
+      await prisma.$queryRawUnsafe('PRAGMA wal_checkpoint(TRUNCATE);');
+    } catch (err) {
+      console.warn('[Backup] Aviso ao executar wal_checkpoint:', err.message);
+    }
+
     // Definir nome do arquivo baseado na data atual
     const date = new Date().toISOString().replace(/T/, '_').replace(/:/g, '-').split('.')[0];
     const filename = `backup_contratos_${date}.zip`;
@@ -54,22 +100,21 @@ router.get('/', (req, res) => {
   }
 });
 
-const multer = require('multer');
-const AdmZip = require('adm-zip');
-
 const upload = multer({ 
   storage: multer.memoryStorage(),
   limits: { fileSize: 5 * 1024 * 1024 * 1024, fieldSize: 5 * 1024 * 1024 * 1024 } // 5GB
 });
 
 router.post('/restore', upload.single('backup'), async (req, res) => {
+  const tempDir = path.join(__dirname, '../../temp_restore');
+  let disconnected = false;
+
   try {
     if (!req.file) {
       return res.status(400).json({ error: 'Nenhum arquivo de backup enviado.' });
     }
 
     const zip = new AdmZip(req.file.buffer);
-    const tempDir = path.join(__dirname, '../../temp_restore');
     
     // Limpar diretório temporário se existir
     if (fs.existsSync(tempDir)) {
@@ -87,39 +132,71 @@ router.post('/restore', upload.single('backup'), async (req, res) => {
       return res.status(400).json({ error: 'Arquivo dev.db não encontrado no backup.' });
     }
 
-    // 1. Substituir o banco de dados
+    // 1. Fechar conexão do Prisma e sair do modo WAL para liberar locks no arquivo SQLite (essencial no Windows)
+    try {
+      await prisma.$queryRawUnsafe('PRAGMA wal_checkpoint(TRUNCATE);');
+      await prisma.$queryRawUnsafe('PRAGMA journal_mode = DELETE;');
+    } catch (err) {
+      console.warn('[Restore] Aviso ao encerrar WAL antes da restauração:', err.message);
+    }
+
+    await prisma.$disconnect();
+    disconnected = true;
+    await sleep(150);
+
+    // 2. Substituir o banco de dados
     const dbTarget = path.join(__dirname, '../../prisma/dev.db');
     
     // Deletar os arquivos temporários do SQLite (WAL e SHM) para evitar corrupção
     const dbWal = path.join(__dirname, '../../prisma/dev.db-wal');
     const dbShm = path.join(__dirname, '../../prisma/dev.db-shm');
-    if (fs.existsSync(dbWal)) fs.unlinkSync(dbWal);
-    if (fs.existsSync(dbShm)) fs.unlinkSync(dbShm);
+    await removeFileWithRetry(dbWal);
+    await removeFileWithRetry(dbShm);
 
-    fs.copyFileSync(dbSource, dbTarget);
+    await copyFileWithRetry(dbSource, dbTarget);
 
-    // 2. Substituir a pasta de uploads
+    // 3. Substituir a pasta de uploads
     const uploadsTarget = path.join(__dirname, '../../uploads');
     if (fs.existsSync(uploadsSource)) {
       if (!fs.existsSync(uploadsTarget)) {
         fs.mkdirSync(uploadsTarget, { recursive: true });
       }
-      
-      const files = fs.readdirSync(uploadsSource);
-      for (const file of files) {
-        fs.copyFileSync(path.join(uploadsSource, file), path.join(uploadsTarget, file));
-      }
+      fs.cpSync(uploadsSource, uploadsTarget, { recursive: true, force: true });
     }
 
-    // Limpar tempDir
-    fs.rmSync(tempDir, { recursive: true, force: true });
+    // 4. Reconectar Prisma no novo banco, restaurar PRAGMAs e consolidar anexos legados de ITT (se houver)
+    await prisma.$connect();
+    disconnected = false;
+    if (typeof prisma.initPragma === 'function') {
+      await prisma.initPragma();
+    }
+    if (typeof ittsRouter.consolidateIttAttachments === 'function') {
+      await ittsRouter.consolidateIttAttachments();
+    }
 
-    // Enviar sucesso
-    res.json({ message: 'Backup restaurado com sucesso. Reinicie o servidor se necessário.' });
+    res.json({ message: 'Backup restaurado com sucesso!' });
 
   } catch (error) {
     console.error('Erro na restauração:', error);
+    if (disconnected) {
+      try {
+        await prisma.$connect();
+        if (typeof prisma.initPragma === 'function') {
+          await prisma.initPragma();
+        }
+      } catch (reconnectErr) {
+        console.error('Erro ao reconectar Prisma após falha na restauração:', reconnectErr);
+      }
+    }
     res.status(500).json({ error: 'Erro ao restaurar backup', details: error.message });
+  } finally {
+    if (fs.existsSync(tempDir)) {
+      try {
+        fs.rmSync(tempDir, { recursive: true, force: true });
+      } catch (cleanupErr) {
+        console.warn('Aviso ao limpar temp_restore:', cleanupErr.message);
+      }
+    }
   }
 });
 

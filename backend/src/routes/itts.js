@@ -12,6 +12,36 @@ const upload = multer({
   limits: { fileSize: 20 * 1024 * 1024, fieldSize: 20 * 1024 * 1024 } // Limite de 20MB
 });
 
+// Consolida revisões legadas (caso existam em bancos antigos) promovendo o último anexo para a ITT e removendo o histórico de revisões
+async function consolidateIttAttachments() {
+  try {
+    const revisoes = await prisma.revisaoItt.findMany({
+      orderBy: [{ criado_em: 'desc' }, { id: 'desc' }]
+    });
+    if (revisoes.length === 0) return;
+
+    console.log(`[Migration] Consolidando ${revisoes.length} revisões antigas de ITT para manter apenas a última versão...`);
+    const latestWithAnexoByItt = new Map();
+    for (const r of revisoes) {
+      if (r.anexos && !latestWithAnexoByItt.has(r.ittId)) {
+        latestWithAnexoByItt.set(r.ittId, r.anexos);
+      }
+    }
+
+    for (const [ittId, latestAnexo] of latestWithAnexoByItt.entries()) {
+      await prisma.itt.update({
+        where: { id: ittId },
+        data: { anexos: latestAnexo }
+      });
+    }
+
+    await prisma.revisaoItt.deleteMany();
+    console.log('[Migration] Consolidação de anexos das ITTs concluída!');
+  } catch (err) {
+    console.error('[Migration] Erro ao consolidar revisões de ITT:', err);
+  }
+}
+
 // Get all ITTs
 router.get('/', async (req, res) => {
   const { setorId } = req.query;
@@ -35,39 +65,19 @@ router.get('/', async (req, res) => {
         criado_por: true,
         atualizado_em: true,
         criado_em: true,
-        setor: true,
-        revisoes: {
-          orderBy: { criado_em: 'desc' },
-          take: 1,
-          select: {
-            id: true,
-            ittId: true,
-            descricao: true,
-            nova_data_vigencia: true,
-            criado_em: true
-          }
-        }
+        setor: true
       },
       orderBy: { data_vigencia_fim: 'asc' }
     });
 
     const ittsAnexos = await prisma.$queryRaw`SELECT id, SUBSTR(anexos, 1, 50) as mime FROM Itt WHERE anexos IS NOT NULL`;
-    const revisoesAnexos = await prisma.$queryRaw`SELECT id, SUBSTR(anexos, 1, 50) as mime FROM RevisaoItt WHERE anexos IS NOT NULL`;
 
     const mapItts = {};
     for (const row of ittsAnexos) mapItts[row.id] = row.mime;
 
-    const mapRevisoes = {};
-    for (const row of revisoesAnexos) mapRevisoes[row.id] = row.mime;
-
     itts.forEach(i => {
       i.emails_cobranca = resolveEmailsCobranca(i, sectorMap);
       if (mapItts[i.id]) i.anexos = mapItts[i.id];
-      if (i.revisoes && i.revisoes.length > 0) {
-        i.revisoes.forEach(r => {
-          if (mapRevisoes[r.id]) r.anexos = mapRevisoes[r.id];
-        });
-      }
     });
 
     // Calcular o status dinamicamente baseado na data de hoje
@@ -153,10 +163,17 @@ router.put('/:id', upload.single('pdf'), async (req, res) => {
       updateData.anexos = req.file.mimetype + '|' + req.file.buffer.toString('base64');
     }
 
+    const parsedId = parseInt(id);
     const updated = await prisma.itt.update({
-      where: { id: parseInt(id) },
+      where: { id: parsedId },
       data: updateData
     });
+
+    // Garante que não existam revisões antigas vinculadas (mantém apenas a última versão na ITT)
+    await prisma.revisaoItt.deleteMany({
+      where: { ittId: parsedId }
+    });
+
     res.json(updated);
   } catch (error) {
     console.error(error);
@@ -189,6 +206,7 @@ router.get('/:id/anexo', async (req, res) => {
     const fileBuffer = Buffer.from(base64Data, 'base64');
     res.setHeader('Content-Type', mimeType);
     res.setHeader('Content-Disposition', `inline; filename="itt_${id}.${extension}"`);
+    res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, proxy-revalidate');
     res.send(fileBuffer);
   } catch (error) {
     res.status(500).json({ error: 'Erro ao buscar anexo' });
@@ -326,158 +344,6 @@ router.delete('/:id', async (req, res) => {
   }
 });
 
-// --- REVISOES ---
-
-// Get all revisoes for an ITT
-router.get('/:id/revisoes', async (req, res) => {
-  try {
-    const { id } = req.params;
-    const revisoes = await prisma.revisaoItt.findMany({
-      where: { ittId: parseInt(id) },
-      orderBy: { criado_em: 'desc' }
-    });
-    res.json(revisoes);
-  } catch (error) {
-    res.status(500).json({ error: 'Erro ao buscar revisões' });
-  }
-});
-
-// Create new revisao
-router.post('/:id/revisoes', upload.single('pdf'), async (req, res) => {
-  try {
-    const { id } = req.params;
-    const data = req.body;
-    
-    let anexos = null;
-    if (req.file) {
-      anexos = req.file.mimetype + '|' + req.file.buffer.toString('base64');
-    }
-
-    const nova_data = new Date(data.nova_data_vigencia);
-
-    // Create revisao
-    const revisao = await prisma.revisaoItt.create({
-      data: {
-        ittId: parseInt(id),
-        descricao: data.descricao,
-        nova_data_vigencia: nova_data,
-        anexos: anexos
-      }
-    });
-
-    // Update parent ITT
-    const updateData = { data_vigencia_fim: nova_data };
-    
-    const now = new Date();
-    const diffTime = nova_data - now;
-    const diffDays = Math.ceil(diffTime / (1000 * 60 * 60 * 24));
-    
-    let novoStatus = 'VIGENTE';
-    if (diffDays < 0) {
-      novoStatus = 'VENCIDO';
-    } else if (diffDays <= 30) {
-      novoStatus = 'A_VENCER';
-    }
-    updateData.status = novoStatus;
-
-    await prisma.itt.update({
-      where: { id: parseInt(id) },
-      data: updateData
-    });
-
-    res.status(201).json(revisao);
-  } catch (error) {
-    console.error(error);
-    res.status(500).json({ error: 'Erro ao criar revisão' });
-  }
-});
-
-// Download/View Revisao PDF
-router.get('/revisoes/:idRevisao/anexo', async (req, res) => {
-  try {
-    const { idRevisao } = req.params;
-    const revisao = await prisma.revisaoItt.findUnique({ where: { id: parseInt(idRevisao) } });
-
-    if (!revisao || !revisao.anexos) {
-      return res.status(404).json({ error: 'Anexo não encontrado' });
-    }
-
-    let mimeType = 'application/pdf';
-    let base64Data = revisao.anexos;
-    let extension = 'pdf';
-
-    if (revisao.anexos.includes('|')) {
-      const parts = revisao.anexos.split('|');
-      mimeType = parts[0];
-      base64Data = parts[1];
-      if (mimeType.includes('msword')) extension = 'doc';
-      if (mimeType.includes('wordprocessingml')) extension = 'docx';
-    }
-
-    const fileBuffer = Buffer.from(base64Data, 'base64');
-    res.setHeader('Content-Type', mimeType);
-    res.setHeader('Content-Disposition', `inline; filename="revisao_${idRevisao}.${extension}"`);
-    res.send(fileBuffer);
-  } catch (error) {
-    res.status(500).json({ error: 'Erro ao buscar anexo' });
-  }
-});
-
-// Delete revisao PDF
-router.delete('/revisoes/:idRevisao/anexo', async (req, res) => {
-  try {
-    const { idRevisao } = req.params;
-    await prisma.revisaoItt.update({
-      where: { id: parseInt(idRevisao) },
-      data: { anexos: null }
-    });
-    res.status(204).send();
-  } catch (error) {
-    res.status(500).json({ error: 'Erro ao remover anexo da revisão' });
-  }
-});
-
-// Update revisao
-router.put('/revisoes/:idRevisao', upload.single('pdf'), async (req, res) => {
-  try {
-    const { idRevisao } = req.params;
-    const data = req.body;
-    
-    const updateData = {};
-    if (data.descricao !== undefined) updateData.descricao = data.descricao;
-    if (data.nova_data_vigencia !== undefined) updateData.nova_data_vigencia = new Date(data.nova_data_vigencia);
-    
-    if (req.file) {
-      updateData.anexos = req.file.mimetype + '|' + req.file.buffer.toString('base64');
-    }
-
-    const updated = await prisma.revisaoItt.update({
-      where: { id: parseInt(idRevisao) },
-      data: updateData
-    });
-    
-    // Atualizar também a data principal da ITT se for a última revisão? (Opcional, mas geralmente desejável)
-    // Para simplificar, focaremos apenas em atualizar a revisão em si neste endpoint.
-
-    res.json(updated);
-  } catch (error) {
-    console.error(error);
-    res.status(500).json({ error: 'Erro ao atualizar revisão' });
-  }
-});
-
-// Delete revisao
-router.delete('/revisoes/:idRevisao', async (req, res) => {
-  try {
-    const { idRevisao } = req.params;
-    await prisma.revisaoItt.delete({
-      where: { id: parseInt(idRevisao) }
-    });
-    res.status(204).send();
-  } catch (error) {
-    console.error(error);
-    res.status(500).json({ error: 'Erro ao excluir revisão' });
-  }
-});
+router.consolidateIttAttachments = consolidateIttAttachments;
 
 module.exports = router;

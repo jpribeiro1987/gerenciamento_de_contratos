@@ -79,44 +79,24 @@ const Itts = ({ userRole, userSector }) => {
     }
   };
 
-  const handleViewPdfs = async (itt) => {
-    try {
-      const res = await axios.get(`/api/itts/${itt.id}/revisoes`);
-      const revisoes = res.data;
-      
-      const docs = [];
-      revisoes.forEach((r) => {
-        if (r.anexos) {
-          docs.push({
-            id: `revisao-${r.id}`,
-            title: `Revisão - ${new Date(r.criado_em).toLocaleDateString('pt-BR', {timeZone: 'UTC'})} (${r.descricao || 'Sem descrição'})`,
-            url: `/api/itts/revisoes/${r.id}/anexo`,
-            isWord: r.anexos.includes('msword') || r.anexos.includes('wordprocessingml')
-          });
-        }
-      });
-
-      if (itt.anexos) {
-        docs.push({
-          id: `original-${itt.id}`,
-          title: 'ITT Original',
-          url: `/api/itts/${itt.id}/anexo`,
-          isWord: itt.anexos.includes('msword') || itt.anexos.includes('wordprocessingml')
-        });
-      }
-      
-      if (docs.length === 0) {
-        alert('Nenhum PDF encontrado para esta ITT.');
-        return;
-      }
-      
-      setViewerData({
-        title: `ITT: ${itt.titulo}`,
-        documents: docs
-      });
-    } catch (err) {
-      alert('Erro ao carregar documentos.');
+  const handleViewPdfs = (itt) => {
+    if (!itt.anexos) {
+      alert('Nenhum documento encontrado para esta ITT.');
+      return;
     }
+
+    const cacheBust = itt.atualizado_em ? `?v=${new Date(itt.atualizado_em).getTime()}` : '';
+    setViewerData({
+      title: `ITT: ${itt.titulo}`,
+      documents: [
+        {
+          id: `itt-${itt.id}`,
+          title: 'Versão Atual',
+          url: `/api/itts/${itt.id}/anexo${cacheBust}`,
+          isWord: itt.anexos.includes('msword') || itt.anexos.includes('wordprocessingml')
+        }
+      ]
+    });
   };
 
   return (
@@ -184,7 +164,7 @@ const Itts = ({ userRole, userSector }) => {
               <th>Emissão</th>
               <th>Vencimento</th>
               <th>Status</th>
-              <th>Última Revisão</th>
+              <th>Última Atualização</th>
               <th style={{ textAlign: 'right' }}>Ações</th>
             </tr>
           </thead>
@@ -197,21 +177,17 @@ const Itts = ({ userRole, userSector }) => {
                 <td>{i.data_vigencia_fim ? new Date(i.data_vigencia_fim).toLocaleDateString('pt-BR', { timeZone: 'UTC' }) : 'Indeterminado'}</td>
                 <td>{getStatusBadge(i.status)}</td>
                 <td>
-                  {i.revisoes && i.revisoes.length > 0 ? (
-                    <span style={{ fontSize: '0.85rem', color: 'var(--text-muted)' }}>
-                      Sim ({new Date(i.revisoes[0].criado_em).toLocaleDateString('pt-BR', { timeZone: 'UTC' })})
-                    </span>
-                  ) : (
-                    <span style={{ fontSize: '0.85rem', color: 'var(--text-muted)' }}>Não</span>
-                  )}
+                  <span style={{ fontSize: '0.85rem', color: 'var(--text-muted)' }}>
+                    {i.atualizado_em ? new Date(i.atualizado_em).toLocaleDateString('pt-BR') : '-'}
+                  </span>
                 </td>
                 <td style={{ textAlign: 'right' }}>
                   <div style={{ display: 'flex', gap: '8px', justifyContent: 'flex-end' }}>
-                    {(i.anexos || (i.revisoes && i.revisoes.length > 0)) && (
+                    {i.anexos && (
                       <button 
                         onClick={() => handleViewPdfs(i)}
                         style={{ ...iconBtnStyle, color: 'var(--primary)', textDecoration: 'none' }}
-                        title="Visualizar PDFs"
+                        title="Visualizar Documento"
                       >
                         <FileText size={18} />
                       </button>

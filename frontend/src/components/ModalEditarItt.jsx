@@ -1,17 +1,13 @@
 import React, { useState, useEffect } from 'react';
 import axios from 'axios';
-import { X, Save, FileText, Plus, Trash2, Edit } from 'lucide-react';
+import { X, Save, FileText, Trash2 } from 'lucide-react';
 import SeletorEmailsCobranca from './SeletorEmailsCobranca';
 
 const ModalEditarItt = ({ itt, onClose, onSave }) => {
   const [setores, setSetores] = useState([]);
   const [formData, setFormData] = useState({ ...itt });
+  const [hasAnexo, setHasAnexo] = useState(Boolean(itt?.anexos));
   const [loading, setLoading] = useState(false);
-  const [revisoes, setRevisoes] = useState([]);
-  const [novaRevisao, setNovaRevisao] = useState({ descricao: '', nova_data_vigencia: '', pdf: null });
-  const [loadingRevisao, setLoadingRevisao] = useState(false);
-  const [editingRevisaoId, setEditingRevisaoId] = useState(null);
-  const [editRevisaoData, setEditRevisaoData] = useState({ descricao: '', nova_data_vigencia: '', pdf: null });
 
   useEffect(() => {
     axios.get('/api/setores').then(res => setSetores(res.data));
@@ -33,19 +29,8 @@ const ModalEditarItt = ({ itt, onClose, onSave }) => {
       status: itt.status || 'VIGENTE',
       observacao: itt.observacao || ''
     });
-
-    fetchRevisoes();
+    setHasAnexo(Boolean(itt.anexos));
   }, [itt]);
-
-  const fetchRevisoes = async () => {
-    if (!itt) return;
-    try {
-      const res = await axios.get(`/api/itts/${itt.id}/revisoes`);
-      setRevisoes(res.data);
-    } catch (err) {
-      console.error(err);
-    }
-  };
 
   if (!itt) return null;
 
@@ -67,7 +52,7 @@ const ModalEditarItt = ({ itt, onClose, onSave }) => {
     try {
       const payload = new FormData();
       Object.keys(formData).forEach(key => {
-        if (key === 'anexos') return; // Do not send back the base64 string
+        if (key === 'anexos' || key === 'setor' || key === 'revisoes') return; // Do not send back base64 or relation objects
         if (key === 'emails_cobranca') { payload.append(key, formData[key] || ''); return; }
         if (formData[key] !== null && formData[key] !== undefined && formData[key] !== '') {
           if ((key === 'pdf' || key === 'novo_pdf') && formData[key] instanceof File) { const safeName = formData[key].name.normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-zA-Z0-9.\-_ ]/g, ''); payload.append(key, formData[key], safeName); } else { payload.append(key, formData[key]); }
@@ -144,33 +129,34 @@ const ModalEditarItt = ({ itt, onClose, onSave }) => {
             </div>
 
             <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
-              <label style={labelStyle}>Substituir PDF Anexo</label>
+              <label style={labelStyle}>Arquivo da ITT (substitui a versão anterior)</label>
               <input type="file" name="pdf" accept="application/pdf,application/msword,application/vnd.openxmlformats-officedocument.wordprocessingml.document" onChange={handleChange} style={inputStyle} />
-              {itt.anexos && (
+              {hasAnexo && (
                 <div style={{ display: 'flex', alignItems: 'center', gap: '12px', marginTop: '4px' }}>
                   <a 
-                    href={`/api/itts/${itt.id}/anexo`} 
+                    href={`/api/itts/${itt.id}/anexo?v=${itt.atualizado_em ? new Date(itt.atualizado_em).getTime() : Date.now()}`} 
                     target="_blank" 
                     rel="noopener noreferrer"
                     style={{ display: 'flex', alignItems: 'center', gap: '4px', fontSize: '0.85rem', color: 'var(--primary)', textDecoration: 'none' }}
                   >
-                    <FileText size={14} /> Visualizar PDF Atual
+                    <FileText size={14} /> Visualizar Arquivo Atual
                   </a>
                   <button 
                     type="button"
                     onClick={async () => {
-                      if (!window.confirm('Tem certeza que deseja excluir o PDF atual?')) return;
+                      if (!window.confirm('Tem certeza que deseja excluir o arquivo atual?')) return;
                       try {
                         await axios.delete(`/api/itts/${itt.id}/anexo`);
-                        alert('PDF excluído com sucesso.');
+                        setHasAnexo(false);
+                        alert('Arquivo excluído com sucesso.');
                         onSave(); // trigger refresh
                       } catch (err) {
-                        alert('Erro ao excluir PDF.');
+                        alert('Erro ao excluir arquivo.');
                       }
                     }}
                     style={{ background: 'none', border: 'none', color: 'var(--danger)', display: 'flex', alignItems: 'center', gap: '4px', fontSize: '0.85rem', cursor: 'pointer' }}
                   >
-                    <Trash2 size={14} /> Excluir PDF
+                    <Trash2 size={14} /> Excluir Arquivo
                   </button>
                 </div>
               )}
@@ -189,205 +175,6 @@ const ModalEditarItt = ({ itt, onClose, onSave }) => {
             </button>
           </div>
         </form>
-
-        <hr style={{ border: 'none', borderTop: '1px solid var(--panel-border)', margin: '32px 0' }} />
-
-        {/* SECÃO DE REVISÕES */}
-        <div>
-          <h3 style={{ fontSize: '1.2rem', margin: '0 0 16px 0' }}>Revisões da ITT</h3>
-          
-          {/* Listar Revisões Existentes */}
-          <div style={{ display: 'flex', flexDirection: 'column', gap: '12px', marginBottom: '24px' }}>
-            {revisoes.length === 0 && (
-              <div style={{ color: 'var(--text-muted)', fontSize: '0.9rem' }}>Nenhuma revisão registrada.</div>
-            )}
-            {revisoes.map(r => (
-              <div key={r.id} style={{ background: 'rgba(0,0,0,0.2)', padding: '12px', borderRadius: '8px', border: '1px solid var(--panel-border)' }}>
-                {editingRevisaoId === r.id ? (
-                  <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
-                    <input 
-                      type="text" 
-                      value={editRevisaoData.descricao} 
-                      onChange={e => setEditRevisaoData({...editRevisaoData, descricao: e.target.value})} 
-                      style={inputStyle} 
-                      placeholder="Descrição"
-                    />
-                    <input 
-                      type="date" 
-                      value={editRevisaoData.nova_data_vigencia} 
-                      onChange={e => setEditRevisaoData({...editRevisaoData, nova_data_vigencia: e.target.value})} 
-                      style={inputStyle} 
-                    />
-                    <div style={{ display: 'flex', gap: '8px', marginTop: '8px' }}>
-                      <button 
-                        type="button"
-                        onClick={async () => {
-                          try {
-                            const payload = new FormData();
-                            payload.append('descricao', editRevisaoData.descricao);
-                            payload.append('nova_data_vigencia', editRevisaoData.nova_data_vigencia);
-                            await axios.put(`/api/itts/revisoes/${r.id}`, payload);
-                            setEditingRevisaoId(null);
-                            fetchRevisoes();
-                            onSave();
-                          } catch (err) {
-                            alert('Erro ao atualizar revisão');
-                          }
-                        }}
-                        style={{...saveBtnStyle, padding: '4px 8px', fontSize: '0.85rem'}}
-                      >Salvar</button>
-                      <button type="button" onClick={() => setEditingRevisaoId(null)} style={{...cancelBtnStyle, padding: '4px 8px', fontSize: '0.85rem'}}>Cancelar</button>
-                    </div>
-                  </div>
-                ) : (
-                  <>
-                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', marginBottom: '8px' }}>
-                      <div style={{ fontWeight: 600 }}>{r.descricao || 'Sem descrição'}</div>
-                      <div style={{ display: 'flex', gap: '8px' }}>
-                        <button 
-                          type="button"
-                          onClick={() => {
-                            setEditingRevisaoId(r.id);
-                            setEditRevisaoData({
-                              descricao: r.descricao || '',
-                              nova_data_vigencia: r.nova_data_vigencia ? new Date(r.nova_data_vigencia).toISOString().split('T')[0] : ''
-                            });
-                          }}
-                          style={{ background: 'none', border: 'none', color: 'var(--text-main)', cursor: 'pointer' }}
-                          title="Editar Revisão"
-                        >
-                          <Edit size={16} />
-                        </button>
-                        <button 
-                          type="button"
-                          onClick={async () => {
-                            if (!window.confirm('Deseja excluir totalmente esta revisão?')) return;
-                            try {
-                              await axios.delete(`/api/itts/revisoes/${r.id}`);
-                              fetchRevisoes();
-                              onSave();
-                            } catch (err) {
-                              alert('Erro ao excluir revisão.');
-                            }
-                          }}
-                          style={{ background: 'none', border: 'none', color: 'var(--danger)', cursor: 'pointer' }}
-                          title="Excluir Revisão Inteira"
-                        >
-                          <Trash2 size={16} />
-                        </button>
-                      </div>
-                    </div>
-                    <div style={{ display: 'grid', gridTemplateColumns: '1fr', gap: '8px', fontSize: '0.9rem', color: 'var(--text-muted)' }}>
-                      <div>Nova Vigência: <span style={{ color: 'var(--text-main)' }}>{new Date(r.nova_data_vigencia).toLocaleDateString('pt-BR', { timeZone: 'UTC' })}</span></div>
-                    </div>
-                    {r.anexos && (
-                      <div style={{ marginTop: '12px', display: 'flex', alignItems: 'center', gap: '12px' }}>
-                        <a 
-                          href={`/api/itts/revisoes/${r.id}/anexo`}
-                          target="_blank" 
-                          rel="noopener noreferrer"
-                          style={{ display: 'inline-flex', alignItems: 'center', gap: '4px', fontSize: '0.85rem', color: 'var(--primary)', textDecoration: 'none', background: 'rgba(59, 130, 246, 0.1)', padding: '4px 8px', borderRadius: '4px' }}
-                        >
-                          <FileText size={14} /> Visualizar PDF
-                        </a>
-                        <button 
-                          type="button"
-                          onClick={async () => {
-                            if (!window.confirm('Excluir apenas o PDF desta revisão?')) return;
-                            try {
-                              await axios.delete(`/api/itts/revisoes/${r.id}/anexo`);
-                              fetchRevisoes();
-                            } catch (err) {
-                              alert('Erro ao excluir PDF da revisão.');
-                            }
-                          }}
-                          style={{ background: 'none', border: 'none', color: 'var(--danger)', display: 'flex', alignItems: 'center', gap: '4px', fontSize: '0.85rem', cursor: 'pointer' }}
-                        >
-                          <Trash2 size={14} /> Remover PDF
-                        </button>
-                      </div>
-                    )}
-                  </>
-                )}
-              </div>
-            ))}
-          </div>
-
-          {/* Form Nova Revisão */}
-          <div style={{ background: 'rgba(255,255,255,0.02)', padding: '16px', borderRadius: '8px', border: '1px solid var(--panel-border)' }}>
-            <h4 style={{ margin: '0 0 12px 0', fontSize: '1rem' }}>Registrar Nova Revisão</h4>
-            <div className="grid-2-col" style={{marginBottom: '16px' }}>
-              <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
-                <label style={labelStyle}>Descrição *</label>
-                <input 
-                  type="text" 
-                  value={novaRevisao.descricao} 
-                  onChange={e => setNovaRevisao({...novaRevisao, descricao: e.target.value})} 
-                  style={inputStyle} 
-                  placeholder="Ex: Revisão 02 - Atualização de normas"
-                />
-              </div>
-              <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
-                <label style={labelStyle}>Nova Data de Vigência *</label>
-                <input 
-                  type="date" 
-                  value={novaRevisao.nova_data_vigencia} 
-                  onChange={e => setNovaRevisao({...novaRevisao, nova_data_vigencia: e.target.value})} 
-                  style={inputStyle} 
-                />
-              </div>
-            </div>
-
-            <div className="grid-1-col" style={{marginBottom: '16px' }}>
-              <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
-                <label style={labelStyle}>Anexar PDF da Revisão</label>
-                <input 
-                  type="file" 
-                  accept="application/pdf,application/msword,application/vnd.openxmlformats-officedocument.wordprocessingml.document"
-                  onChange={e => setNovaRevisao({...novaRevisao, pdf: e.target.files[0]})} 
-                  style={inputStyle} 
-                  id="revisaoPdfInput"
-                />
-              </div>
-            </div>
-
-            <div style={{ display: 'flex', justifyContent: 'flex-end' }}>
-              <button 
-                onClick={async () => {
-                  if (!novaRevisao.descricao || !novaRevisao.nova_data_vigencia) {
-                    alert('Preencha a descrição e a nova data de vigência.');
-                    return;
-                  }
-                  setLoadingRevisao(true);
-                  try {
-                    const payload = new FormData();
-                    payload.append('descricao', novaRevisao.descricao);
-                    payload.append('nova_data_vigencia', novaRevisao.nova_data_vigencia);
-                    if (novaRevisao.pdf) { const safeName = novaRevisao.pdf.name.normalize('NFD').replace(/[\\u0300-\\u036f]/g, '').replace(/[^a-zA-Z0-9.\\-_ ]/g, ''); payload.append('pdf', novaRevisao.pdf, safeName); }
-
-                    await axios.post(`/api/itts/${itt.id}/revisoes`, payload);
-                    
-                    setNovaRevisao({ descricao: '', nova_data_vigencia: '', pdf: null });
-                    document.getElementById('revisaoPdfInput').value = '';
-                    fetchRevisoes();
-                    
-                    // Notifica a listagem pra atualizar o ITT original (vigência nova)
-                    onSave();
-                  } catch (err) {
-                    console.error(err);
-                    alert('Erro ao salvar revisão.');
-                  } finally {
-                    setLoadingRevisao(false);
-                  }
-                }} 
-                disabled={loadingRevisao} 
-                style={{...saveBtnStyle, background: 'var(--success)'}}
-              >
-                {loadingRevisao ? 'Adicionando...' : <><Plus size={18}/> Adicionar Revisão</>}
-              </button>
-            </div>
-          </div>
-        </div>
       </div>
     </div>
   );
