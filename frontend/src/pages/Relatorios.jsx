@@ -62,6 +62,7 @@ const Relatorios = ({ userRole, userSector }) => {
     if (status === 'VIGENTE') return 'badge-vigente';
     if (status === 'A_VENCER') return 'badge-a_vencer';
     if (status === 'VENCIDO') return 'badge-vencido';
+    if (status === 'EM_ESCLARECIMENTO') return 'badge-esclarecimento';
     return '';
   };
 
@@ -178,6 +179,7 @@ const Relatorios = ({ userRole, userSector }) => {
               <option value="A_VENCER">A Vencer</option>
               <option value="VENCIDO">Vencido</option>
               <option value="EM_ANALISE">Em Análise</option>
+              <option value="EM_ESCLARECIMENTO">Em Esclarecimento</option>
               <option value="RENOVADO">Renovado/Revisado</option>
               <option value="ENCERRADO">Encerrado/Cancelado</option>
             </select>
@@ -256,7 +258,7 @@ const Relatorios = ({ userRole, userSector }) => {
                     <td>{item.data_vigencia_fim ? new Date(item.data_vigencia_fim).toLocaleDateString('pt-BR', { timeZone: 'UTC' }) : 'Indeterminado'}</td>
                     <td>
                       <span className={`badge ${getStatusBadgeClass(item.status)}`} style={item.status === 'EM_ANALISE' ? { background: 'rgba(59, 130, 246, 0.1)', color: '#3b82f6', border: '1px solid rgba(59, 130, 246, 0.2)' } : {}}>
-                        {item.status === 'A_VENCER' ? 'A VENCER' : (item.status === 'EM_ANALISE' ? 'EM ANÁLISE' : item.status)}
+                        {item.status === 'A_VENCER' ? 'A VENCER' : (item.status === 'EM_ANALISE' ? 'EM ANÁLISE' : (item.status === 'EM_ESCLARECIMENTO' ? 'EM ESCLARECIMENTO' : item.status))}
                       </span>
                     </td>
                   </tr>

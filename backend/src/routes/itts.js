@@ -61,6 +61,7 @@ router.get('/', async (req, res) => {
         dias_alerta: true,
         emails_cobranca: true,
         status: true,
+        status_anterior: true,
         observacao: true,
         criado_por: true,
         atualizado_em: true,
@@ -85,7 +86,7 @@ router.get('/', async (req, res) => {
     today.setHours(0,0,0,0);
 
     const updatedItts = itts.map(itt => {
-      if (itt.status === 'CANCELADO' || itt.status === 'REVISADO' || itt.status === 'EM_ANALISE') {
+      if (itt.status === 'CANCELADO' || itt.status === 'REVISADO' || itt.status === 'EM_ANALISE' || itt.status === 'EM_ESCLARECIMENTO') {
         return itt;
       }
       
@@ -331,6 +332,10 @@ router.delete('/:id', async (req, res) => {
     
     await prisma.revisaoItt.deleteMany({
       where: { ittId: parsedId }
+    });
+
+    await prisma.esclarecimento.deleteMany({
+      where: { entidade_tipo: 'itt', entidade_id: parsedId }
     });
 
     await prisma.itt.delete({

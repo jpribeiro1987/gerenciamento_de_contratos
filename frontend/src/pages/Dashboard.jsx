@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import axios from 'axios';
-import { AlertCircle, CheckCircle, Clock, ChevronUp, ChevronDown } from 'lucide-react';
+import { AlertCircle, CheckCircle, Clock, ChevronUp, ChevronDown, MessageSquareWarning } from 'lucide-react';
 import { PieChart, Pie, Cell, BarChart, Bar, XAxis, YAxis, Tooltip, ResponsiveContainer } from 'recharts';
 import ModalObservacao from '../components/ModalObservacao';
 
@@ -173,6 +173,9 @@ const Dashboard = ({ userRole, userSector }) => {
       }
     };
     fetchData();
+    const onUpdated = () => fetchData();
+    window.addEventListener('esclarecimentos-updated', onUpdated);
+    return () => window.removeEventListener('esclarecimentos-updated', onUpdated);
   }, [userRole, userSector]);
 
   const formatCurrency = (val) => {
@@ -187,6 +190,7 @@ const Dashboard = ({ userRole, userSector }) => {
       case 'REVISADO': return <span className="badge badge-renovado"><CheckCircle size={12}/> Revisado</span>;
       case 'CANCELADO': return <span className="badge badge-vencido"><AlertCircle size={12}/> Cancelado</span>;
       case 'RENOVADO': return <span className="badge badge-renovado"><CheckCircle size={12}/> Renovado</span>;
+      case 'EM_ESCLARECIMENTO': return <span className="badge badge-esclarecimento"><MessageSquareWarning size={12}/> Em Esclarecimento</span>;
       default: return <span className="badge">{status}</span>;
     }
   };
@@ -197,6 +201,7 @@ const Dashboard = ({ userRole, userSector }) => {
     'VENCIDO': '#EF4444',
     'RENOVADO': '#3B82F6',
     'REVISADO': '#3B82F6',
+    'EM ESCLARECIMENTO': '#7C3AED',
     'ENCERRADO': '#6B7280',
     'CANCELADO': '#6B7280'
   };

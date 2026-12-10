@@ -1,20 +1,32 @@
 import React, { useEffect, useState } from 'react';
 import axios from 'axios';
-import { Search, Edit, Trash2, AlertCircle, CheckCircle, Clock, FileText, Mail, Plus } from 'lucide-react';
+import { Search, Edit, Trash2, AlertCircle, CheckCircle, Clock, FileText, Mail, Plus, MessageSquareWarning, History, MessageSquare, ShieldCheck } from 'lucide-react';
 import ModalEditarDocumento from '../components/ModalEditarDocumento';
 import ModalNovoDocumento from '../components/ModalNovoDocumento';
 import DocumentViewerModal from '../components/DocumentViewerModal';
+import ModalAbrirEsclarecimento from '../components/ModalAbrirEsclarecimento';
+import ModalResponderEsclarecimento from '../components/ModalResponderEsclarecimento';
+import ModalHistoricoEsclarecimentos from '../components/ModalHistoricoEsclarecimentos';
+import ModalAvaliarEsclarecimento from '../components/ModalAvaliarEsclarecimento';
 
 const Documentos = ({ userRole, userSector }) => {
   const [documentos, setDocumentos] = useState([]);
   const [filteredDocumentos, setFilteredDocumentos] = useState([]);
+  const [resumoEsclarecimentos, setResumoEsclarecimentos] = useState({});
   const [search, setSearch] = useState('');
   const [editingDoc, setEditingDoc] = useState(null);
   const [isCreating, setIsCreating] = useState(false);
   const [viewerData, setViewerData] = useState(null);
+  const [openingClarification, setOpeningClarification] = useState(null);
+  const [historyTarget, setHistoryTarget] = useState(null);
+  const [respondingId, setRespondingId] = useState(null);
+  const [evaluatingId, setEvaluatingId] = useState(null);
 
   useEffect(() => {
     fetchDocumentos();
+    const onUpdated = () => fetchDocumentos();
+    window.addEventListener('esclarecimentos-updated', onUpdated);
+    return () => window.removeEventListener('esclarecimentos-updated', onUpdated);
   }, [userRole, userSector]);
 
   const fetchDocumentos = async () => {
@@ -23,9 +35,13 @@ const Documentos = ({ userRole, userSector }) => {
         ? '/api/documentos' 
         : `/api/documentos?setorId=${userSector}`;
       
-      const res = await axios.get(url);
+      const [res, resResumo] = await Promise.all([
+        axios.get(url),
+        axios.get('/api/esclarecimentos/resumo-entidades?tipo=cnd_documento').catch(() => ({ data: {} }))
+      ]);
       setDocumentos(res.data);
       setFilteredDocumentos(res.data);
+      setResumoEsclarecimentos(resResumo.data || {});
     } catch (err) {
       console.error(err);
     }
@@ -44,7 +60,9 @@ const Documentos = ({ userRole, userSector }) => {
     }
   }, [search, documentos]);
 
-  const getStatusBadge = (status) => {
+  const getStatusBadge = (doc) => {
+    const status = doc.status;
+    const resumo = resumoEsclarecimentos[String(doc.id)];
     switch(status) {
       case 'VIGENTE': return <span className="badge badge-vigente"><CheckCircle size={12}/> Vigente</span>;
       case 'A_VENCER': return <span className="badge badge-a_vencer"><Clock size={12}/> A Vencer</span>;
@@ -52,6 +70,41 @@ const Documentos = ({ userRole, userSector }) => {
       case 'RENOVADO': return <span className="badge badge-renovado"><CheckCircle size={12}/> Renovado</span>;
       case 'CANCELADO': return <span className="badge badge-vencido"><AlertCircle size={12}/> Cancelado</span>;
       case 'EM_ANALISE': return <span className="badge" style={{ background: '#3b82f6', color: '#fff' }}>Em Análise</span>;
+      case 'EM_ESCLARECIMENTO':
+        if (resumo?.ativoStatus === 'aguardando_aprovacao' && resumo?.aguardandoAprovacaoId) {
+          return (
+            <span
+              className="badge badge-aguardando-aprovacao"
+              style={{ cursor: 'pointer' }}
+              title={userRole === 'ADMIN' ? 'Clique para aprovar ou reprovar o esclarecimento' : 'Resposta enviada — aguardando aprovação do administrador'}
+              onClick={() => {
+                if (userRole === 'ADMIN') {
+                  setEvaluatingId(resumo.aguardandoAprovacaoId);
+                } else {
+                  setHistoryTarget(doc);
+                }
+              }}
+            >
+              <ShieldCheck size={12}/> Aguard. Aprovação
+            </span>
+          );
+        }
+        return (
+          <span
+            className="badge badge-esclarecimento"
+            style={{ cursor: 'pointer' }}
+            title={userRole === 'GESTOR' ? 'Clique para responder ao pedido de esclarecimento' : 'Clique para ver o pedido de esclarecimento'}
+            onClick={() => {
+              if (userRole === 'GESTOR' && resumo?.abertoId) {
+                setRespondingId(resumo.abertoId);
+              } else {
+                setHistoryTarget(doc);
+              }
+            }}
+          >
+            <MessageSquareWarning size={12}/> Em Esclarecimento
+          </span>
+        );
       default: return <span className="badge">{status}</span>;
     }
   };
@@ -194,9 +247,60 @@ const Documentos = ({ userRole, userSector }) => {
                 <td>{d.orgao_emissor || '-'}</td>
                 <td>{d.setor?.nome}</td>
                 <td>{d.data_vigencia_fim ? new Date(d.data_vigencia_fim).toLocaleDateString('pt-BR', { timeZone: 'UTC' }) : 'Indeterminado'}</td>
-                <td>{getStatusBadge(d.status)}</td>
+                <td>{getStatusBadge(d)}</td>
                 <td style={{ textAlign: 'right' }}>
-                  <div style={{ display: 'flex', gap: '8px', justifyContent: 'flex-end' }}>
+                  <div style={{ display: 'flex', gap: '8px', justifyContent: 'flex-end', alignItems: 'center' }}>
+                    {userRole === 'ADMIN' && d.status === 'EM_ESCLARECIMENTO' && resumoEsclarecimentos[String(d.id)]?.aguardandoAprovacaoId && (
+                      <button
+                        onClick={() => setEvaluatingId(resumoEsclarecimentos[String(d.id)].aguardandoAprovacaoId)}
+                        style={{
+                          background: '#2563eb',
+                          color: '#fff',
+                          border: 'none',
+                          padding: '5px 10px',
+                          borderRadius: '6px',
+                          fontSize: '0.78rem',
+                          fontWeight: 600,
+                          cursor: 'pointer',
+                          display: 'inline-flex',
+                          alignItems: 'center',
+                          gap: '5px'
+                        }}
+                        title="Aprovar ou Reprovar Esclarecimento"
+                      >
+                        <ShieldCheck size={14} /> Avaliar
+                      </button>
+                    )}
+                    {userRole === 'GESTOR' && d.status === 'EM_ESCLARECIMENTO' && resumoEsclarecimentos[String(d.id)]?.abertoId && (
+                      <button
+                        onClick={() => setRespondingId(resumoEsclarecimentos[String(d.id)].abertoId)}
+                        style={{
+                          background: '#7c3aed',
+                          color: '#fff',
+                          border: 'none',
+                          padding: '5px 10px',
+                          borderRadius: '6px',
+                          fontSize: '0.78rem',
+                          fontWeight: 600,
+                          cursor: 'pointer',
+                          display: 'inline-flex',
+                          alignItems: 'center',
+                          gap: '5px'
+                        }}
+                        title="Responder Pedido de Esclarecimento"
+                      >
+                        <MessageSquare size={14} /> Responder
+                      </button>
+                    )}
+                    {resumoEsclarecimentos[String(d.id)]?.totalHistorico > 0 && (
+                      <button
+                        onClick={() => setHistoryTarget(d)}
+                        style={{ ...iconBtnStyle, color: '#8b5cf6' }}
+                        title={`Histórico de Esclarecimentos (${resumoEsclarecimentos[String(d.id)].totalHistorico})`}
+                      >
+                        <History size={18} />
+                      </button>
+                    )}
                     {(d.anexos || (d.renovacoes && d.renovacoes.length > 0)) && (
                       <button 
                         onClick={() => handleViewPdfs(d)}
@@ -208,6 +312,15 @@ const Documentos = ({ userRole, userSector }) => {
                     )}
                     {userRole === 'ADMIN' && (
                       <>
+                        {d.status !== 'EM_ESCLARECIMENTO' && (
+                          <button
+                            onClick={() => setOpeningClarification(d)}
+                            style={{ ...iconBtnStyle, color: '#8b5cf6' }}
+                            title="Pedir Esclarecimento"
+                          >
+                            <MessageSquareWarning size={18} />
+                          </button>
+                        )}
                         <button 
                           onClick={() => setEditingDoc(d)}
                           style={iconBtnStyle}
@@ -269,6 +382,43 @@ const Documentos = ({ userRole, userSector }) => {
           title={viewerData.title}
           documents={viewerData.documents}
           onClose={() => setViewerData(null)}
+        />
+      )}
+
+      {openingClarification && (
+        <ModalAbrirEsclarecimento
+          entidadeTipo="cnd_documento"
+          entidade={openingClarification}
+          onClose={() => setOpeningClarification(null)}
+          onSuccess={() => fetchDocumentos()}
+        />
+      )}
+
+      {historyTarget && (
+        <ModalHistoricoEsclarecimentos
+          entidadeTipo="cnd_documento"
+          entidade={historyTarget}
+          userRole={userRole}
+          onClose={() => setHistoryTarget(null)}
+          onAbrirNovo={(item) => setOpeningClarification(item)}
+          onResponder={(esc) => setRespondingId(esc.id)}
+          onAvaliar={(esc) => setEvaluatingId(esc.id)}
+        />
+      )}
+
+      {respondingId && (
+        <ModalResponderEsclarecimento
+          esclarecimentoId={respondingId}
+          onClose={() => setRespondingId(null)}
+          onSuccess={() => fetchDocumentos()}
+        />
+      )}
+
+      {evaluatingId && (
+        <ModalAvaliarEsclarecimento
+          esclarecimentoId={evaluatingId}
+          onClose={() => setEvaluatingId(null)}
+          onSuccess={() => fetchDocumentos()}
         />
       )}
     </div>

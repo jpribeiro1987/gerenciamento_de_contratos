@@ -2,6 +2,7 @@ const cron = require('node-cron');
 const prisma = require('../prisma');
 const { sendEmail } = require('./emailService');
 const { ensureInitialEmailsSnapshot, resolveEmailsCobranca } = require('./cobrancaHelper');
+const { getEntityInfo, enviarEmailCobrancaEsclarecimento } = require('./esclarecimentoEmailService');
 
 let currentCronTask = null;
 
@@ -20,6 +21,7 @@ async function scheduleAlertJob(timeString = "06:00") {
     await checkContractsAndAlert();
     await checkIttsAndAlert();
     await checkDocumentosAndAlert();
+    await checkEsclarecimentosAndAlert();
   }, {
     timezone: "America/Sao_Paulo"
   });
@@ -192,18 +194,22 @@ async function checkIttsAndAlert() {
         });
 
         let shouldSend = false;
+        const nowMs = Date.now();
+        const oneDayMs = 23 * 60 * 60 * 1000;
 
-        if (diffDays > 0) {
-          const isMarker = (diffDays === 90 || diffDays === 60 || diffDays === 30);
+        if (diffDays > 30) {
+          // Entre 90 e 31 dias antes: dispara nos marcos de 90 e 60 dias (ou a cada 30 dias / primeira vez)
+          const isMarker = (diffDays === 90 || diffDays === 60);
           if (isMarker) {
-            shouldSend = true;
+            shouldSend = !lastAlert || (nowMs - lastAlert.data_envio.getTime()) > oneDayMs;
           } else if (!lastAlert) {
             shouldSend = true;
           } else {
-            shouldSend = (new Date().getTime() - lastAlert.data_envio.getTime()) > (30 * 24 * 60 * 60 * 1000);
+            shouldSend = (nowMs - lastAlert.data_envio.getTime()) > (30 * 24 * 60 * 60 * 1000);
           }
         } else {
-          shouldSend = !lastAlert || (new Date().getTime() - lastAlert.data_envio.getTime()) > (6.5 * 24 * 60 * 60 * 1000);
+          // A partir dos 30 dias antes do vencimento (diffDays <= 30, inclusive após vencida): cobrança diária contínua até regularização
+          shouldSend = !lastAlert || (nowMs - lastAlert.data_envio.getTime()) > oneDayMs;
         }
 
         if (shouldSend) {
@@ -386,6 +392,49 @@ async function checkDocumentosAndAlert() {
   }
 }
 
+async function checkEsclarecimentosAndAlert() {
+  try {
+    const abertos = await prisma.esclarecimento.findMany({
+      where: { status: 'aberto' },
+      orderBy: { data_solicitacao: 'asc' }
+    });
+
+    if (abertos.length === 0) return;
+
+    const sectorMap = await ensureInitialEmailsSnapshot();
+    const nowMs = Date.now();
+    const minIntervalMs = 23 * 60 * 60 * 1000; // 23h para evitar duplicidade no mesmo dia
+
+    for (const esc of abertos) {
+      const entityInfo = await getEntityInfo(esc.entidade_tipo, esc.entidade_id, sectorMap);
+      if (!entityInfo || entityInfo.status !== 'EM_ESCLARECIMENTO') {
+        continue;
+      }
+
+      const lastSuccessLog = await prisma.esclarecimentoCobrancaLog.findFirst({
+        where: {
+          esclarecimentoId: esc.id,
+          status_envio: 'SUCESSO',
+          tipo_envio: { in: ['ABERTURA', 'COBRANCA_DIARIA', 'COBRANCA_MANUAL'] }
+        },
+        orderBy: { enviado_em: 'desc' }
+      });
+
+      const lastSentRef = lastSuccessLog?.enviado_em || esc.ultimo_envio_em || null;
+      const shouldSend = !lastSentRef || (nowMs - new Date(lastSentRef).getTime()) > minIntervalMs;
+
+      if (shouldSend) {
+        console.log(`[AlertJob] Enviando cobrança diária de esclarecimento #${esc.id} (${entityInfo.moduloLabel}: ${entityInfo.nome})`);
+        await enviarEmailCobrancaEsclarecimento(esc, 'COBRANCA_DIARIA');
+      } else {
+        console.log(`[AlertJob] Pulando esclarecimento #${esc.id} - Cobrança já enviada nas últimas 23h.`);
+      }
+    }
+  } catch (err) {
+    console.error('[AlertJob] Erro ao executar cobrança diária de esclarecimentos:', err);
+  }
+}
+
 async function initJobs() {
   try {
     await ensureInitialEmailsSnapshot();
@@ -397,4 +446,4 @@ async function initJobs() {
   }
 }
 
-module.exports = { checkContractsAndAlert, checkIttsAndAlert, checkDocumentosAndAlert, scheduleAlertJob, initJobs };
+module.exports = { checkContractsAndAlert, checkIttsAndAlert, checkDocumentosAndAlert, checkEsclarecimentosAndAlert, scheduleAlertJob, initJobs };

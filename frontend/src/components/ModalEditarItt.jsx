@@ -2,12 +2,14 @@ import React, { useState, useEffect } from 'react';
 import axios from 'axios';
 import { X, Save, FileText, Trash2 } from 'lucide-react';
 import SeletorEmailsCobranca from './SeletorEmailsCobranca';
+import ModalAbrirEsclarecimento from './ModalAbrirEsclarecimento';
 
 const ModalEditarItt = ({ itt, onClose, onSave }) => {
   const [setores, setSetores] = useState([]);
   const [formData, setFormData] = useState({ ...itt });
   const [hasAnexo, setHasAnexo] = useState(Boolean(itt?.anexos));
   const [loading, setLoading] = useState(false);
+  const [showAbrirEsclarecimento, setShowAbrirEsclarecimento] = useState(false);
 
   useEffect(() => {
     axios.get('/api/setores').then(res => setSetores(res.data));
@@ -38,6 +40,10 @@ const ModalEditarItt = ({ itt, onClose, onSave }) => {
     const { name, value, type, files } = e.target;
     if (type === 'file') {
       setFormData(prev => ({ ...prev, [name]: files[0] }));
+      return;
+    }
+    if (name === 'status' && value === 'EM_ESCLARECIMENTO' && itt.status !== 'EM_ESCLARECIMENTO') {
+      setShowAbrirEsclarecimento(true);
       return;
     }
     setFormData(prev => ({
@@ -114,6 +120,7 @@ const ModalEditarItt = ({ itt, onClose, onSave }) => {
               <select name="status" value={formData.status} onChange={handleChange} style={inputStyle}>
                 <option value="VIGENTE">Vigente</option>
                 <option value="EM_ANALISE">Em Análise</option>
+                <option value="EM_ESCLARECIMENTO">Em Esclarecimento</option>
                 <option value="A_VENCER">A Vencer</option>
                 <option value="VENCIDO">Vencido</option>
                 <option value="REVISADO">Revisado</option>
@@ -176,6 +183,19 @@ const ModalEditarItt = ({ itt, onClose, onSave }) => {
           </div>
         </form>
       </div>
+
+      {showAbrirEsclarecimento && (
+        <ModalAbrirEsclarecimento
+          entidadeTipo="itt"
+          entidade={itt}
+          onClose={() => setShowAbrirEsclarecimento(false)}
+          onSuccess={() => {
+            setShowAbrirEsclarecimento(false);
+            onSave();
+            onClose();
+          }}
+        />
+      )}
     </div>
   );
 };

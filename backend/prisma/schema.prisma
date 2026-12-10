@@ -44,7 +44,8 @@ model Contrato {
   renovacao_automatica Boolean           @default(false)
   dias_alerta          Int               @default(30)
   emails_cobranca      String?
-  status               String            @default("VIGENTE") // VIGENTE, A_VENCER, VENCIDO, RENOVADO, ENCERRADO
+  status               String            @default("VIGENTE") // VIGENTE, A_VENCER, VENCIDO, RENOVADO, ENCERRADO, EM_ESCLARECIMENTO
+  status_anterior      String?
   observacao           String?
   anexos               String?           
   criado_por           String?
@@ -91,7 +92,8 @@ model Itt {
   data_vigencia_fim    DateTime?
   dias_alerta          Int                  @default(30)
   emails_cobranca      String?
-  status               String               @default("VIGENTE") // VIGENTE, A_VENCER, VENCIDO, REVISADO, CANCELADO
+  status               String               @default("VIGENTE") // VIGENTE, A_VENCER, VENCIDO, REVISADO, CANCELADO, EM_ESCLARECIMENTO
+  status_anterior      String?
   observacao           String?
   anexos               String?           
   criado_por           String?
@@ -132,7 +134,8 @@ model Documento {
   data_vigencia_fim    DateTime?
   dias_alerta          Int                        @default(30)
   emails_cobranca      String?
-  status               String                     @default("VIGENTE") // VIGENTE, A_VENCER, VENCIDO, RENOVADO, CANCELADO
+  status               String                     @default("VIGENTE") // VIGENTE, A_VENCER, VENCIDO, RENOVADO, CANCELADO, EM_ESCLARECIMENTO
+  status_anterior      String?
   observacao           String?
   anexos               String?           
   criado_por           String?
@@ -160,4 +163,56 @@ model HistoricoAlertaDocumento {
   destinatarios String
   status_envio  String
   erro          String?
+}
+
+model Esclarecimento {
+  id                         Int                           @id @default(autoincrement())
+  entidade_tipo              String                        // 'contrato', 'itt', 'cnd_documento'
+  entidade_id                Int
+  status                     String                        @default("aberto") // 'aberto', 'aguardando_aprovacao', 'aprovado', 'encerrado_pelo_gestor'
+  descricao_solicitacao      String
+  anexos_solicitacao         String                        @default("[]")
+  solicitado_por_id          Int?
+  solicitado_por             String
+  data_solicitacao           DateTime                      @default(now())
+  resposta_gestor            String?
+  anexos_resposta            String                        @default("[]")
+  respondido_por_id          Int?
+  respondido_por             String?
+  data_resposta              DateTime?
+  aceito_encerrado           Boolean                       @default(false)
+  data_encerramento          DateTime?
+  total_cobrancas_enviadas   Int                           @default(0)
+  ultimo_envio_em            DateTime?
+  historico_interacoes       String                        @default("[]")
+  aprovado_por_id            Int?
+  aprovado_por               String?
+  data_aprovacao             DateTime?
+  observacao_aprovacao       String?
+  total_reprovacoes          Int                           @default(0)
+  total_rodadas              Int                           @default(1)
+  data_ultima_reprovacao     DateTime?
+  data_envio_aprovacao       DateTime?
+  tempo_analise_admin_horas  Float                         @default(0)
+  notificacao_aprovacao_lida Boolean                       @default(false)
+  cobrancas                  EsclarecimentoCobrancaLog[]
+
+  @@index([entidade_tipo, entidade_id])
+  @@index([status])
+  @@index([data_solicitacao])
+  @@map("esclarecimentos")
+}
+
+model EsclarecimentoCobrancaLog {
+  id               Int            @id @default(autoincrement())
+  esclarecimentoId Int
+  esclarecimento   Esclarecimento @relation(fields: [esclarecimentoId], references: [id], onDelete: Cascade)
+  tipo_envio       String         @default("COBRANCA_DIARIA") // ABERTURA, COBRANCA_DIARIA, COBRANCA_MANUAL, NOTIFICACAO_ENCERRAMENTO
+  destinatarios    String
+  status_envio     String         // SUCESSO, ERRO
+  erro             String?
+  enviado_em       DateTime       @default(now())
+
+  @@index([esclarecimentoId, enviado_em])
+  @@map("esclarecimento_cobrancas_log")
 }

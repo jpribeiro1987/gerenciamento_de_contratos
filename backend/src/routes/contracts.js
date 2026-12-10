@@ -37,6 +37,7 @@ router.get('/', async (req, res) => {
         dias_alerta: true,
         emails_cobranca: true,
         status: true,
+        status_anterior: true,
         observacao: true,
         criado_por: true,
         atualizado_em: true,
@@ -83,7 +84,7 @@ router.get('/', async (req, res) => {
     today.setHours(0,0,0,0);
 
     const updatedContracts = contracts.map(contract => {
-      if (contract.status === 'ENCERRADO' || contract.status === 'RENOVADO' || contract.status === 'EM_ANALISE') {
+      if (contract.status === 'ENCERRADO' || contract.status === 'RENOVADO' || contract.status === 'EM_ANALISE' || contract.status === 'EM_ESCLARECIMENTO') {
         return contract;
       }
       
@@ -330,6 +331,10 @@ router.delete('/:id', async (req, res) => {
       where: { contratoId: parsedId }
     });
 
+    await prisma.esclarecimento.deleteMany({
+      where: { entidade_tipo: 'contrato', entidade_id: parsedId }
+    });
+
     await prisma.contrato.delete({
       where: { id: parsedId }
     });
@@ -401,7 +406,12 @@ router.post('/:id/aditivos', upload.single('pdf'), async (req, res) => {
     } else if (diffDays <= 30) { // Defaulting to 30 as a fallback
       novoStatus = 'A_VENCER';
     }
-    updateData.status = novoStatus;
+    const contratoAtual = await prisma.contrato.findUnique({ where: { id: parseInt(id) }, select: { status: true } });
+    if (contratoAtual?.status === 'EM_ESCLARECIMENTO') {
+      updateData.status_anterior = novoStatus;
+    } else {
+      updateData.status = novoStatus;
+    }
 
     await prisma.contrato.update({
       where: { id: parseInt(id) },
@@ -491,7 +501,7 @@ router.delete('/:id/aditivos/:aditivoId', async (req, res) => {
           const diffDays = Math.ceil(diffTime / (1000 * 60 * 60 * 24));
           const contratoAtual = await prisma.contrato.findUnique({ where: { id: parseInt(id) } });
           
-          if (!['ENCERRADO', 'CANCELADO', 'RENOVADO'].includes(contratoAtual.status)) {
+          if (!['ENCERRADO', 'CANCELADO', 'RENOVADO', 'EM_ESCLARECIMENTO'].includes(contratoAtual.status)) {
              if (diffDays <= contratoAtual.dias_alerta && diffDays >= 0) {
                updateData.status = 'A_VENCER';
              } else if (diffDays < 0) {
@@ -567,7 +577,7 @@ router.put('/:id/aditivos/:aditivoId', upload.single('pdf'), async (req, res) =>
           const diffTime = updateData.data_vigencia_fim - new Date();
           const diffDays = Math.ceil(diffTime / (1000 * 60 * 60 * 24));
           
-          if (!['ENCERRADO', 'CANCELADO', 'RENOVADO'].includes(contrato.status)) {
+          if (!['ENCERRADO', 'CANCELADO', 'RENOVADO', 'EM_ESCLARECIMENTO'].includes(contrato.status)) {
              if (diffDays <= contrato.dias_alerta && diffDays >= 0) {
                updateData.status = 'A_VENCER';
              } else if (diffDays < 0) {

@@ -2,11 +2,13 @@ import React, { useState, useEffect } from 'react';
 import axios from 'axios';
 import { X, Save, FileText, Plus, Trash2, Edit } from 'lucide-react';
 import SeletorEmailsCobranca from './SeletorEmailsCobranca';
+import ModalAbrirEsclarecimento from './ModalAbrirEsclarecimento';
 
 const ModalEditarContrato = ({ contrato, onClose, onSave }) => {
   const [setores, setSetores] = useState([]);
   const [formData, setFormData] = useState({ ...contrato });
   const [loading, setLoading] = useState(false);
+  const [showAbrirEsclarecimento, setShowAbrirEsclarecimento] = useState(false);
   const [aditivos, setAditivos] = useState([]);
   const [novoAditivo, setNovoAditivo] = useState({ descricao: '', data_assinatura: '', nova_data_vigencia: '', novo_valor: '', pdf: null });
   const [editingAditivoId, setEditingAditivoId] = useState(null);
@@ -76,6 +78,10 @@ const ModalEditarContrato = ({ contrato, onClose, onSave }) => {
     const { name, value, type, checked, files } = e.target;
     if (type === 'file') {
       setFormData(prev => ({ ...prev, [name]: files[0] }));
+      return;
+    }
+    if (name === 'status' && value === 'EM_ESCLARECIMENTO' && contrato.status !== 'EM_ESCLARECIMENTO') {
+      setShowAbrirEsclarecimento(true);
       return;
     }
     setFormData(prev => ({
@@ -176,6 +182,7 @@ const ModalEditarContrato = ({ contrato, onClose, onSave }) => {
               <select name="status" value={formData.status || 'VIGENTE'} onChange={handleChange} style={inputStyle}>
                 <option value="VIGENTE">Vigente</option>
                 <option value="EM_ANALISE">Em Análise</option>
+                <option value="EM_ESCLARECIMENTO">Em Esclarecimento</option>
                 <option value="A_VENCER">A Vencer</option>
                 <option value="VENCIDO">Vencido</option>
                 <option value="ENCERRADO">Encerrado</option>
@@ -429,6 +436,19 @@ const ModalEditarContrato = ({ contrato, onClose, onSave }) => {
           </div>
         </div>
       </div>
+
+      {showAbrirEsclarecimento && (
+        <ModalAbrirEsclarecimento
+          entidadeTipo="contrato"
+          entidade={contrato}
+          onClose={() => setShowAbrirEsclarecimento(false)}
+          onSuccess={() => {
+            setShowAbrirEsclarecimento(false);
+            onSave();
+            onClose();
+          }}
+        />
+      )}
     </div>
   );
 };

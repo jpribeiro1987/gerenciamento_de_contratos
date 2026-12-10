@@ -32,6 +32,7 @@ router.get('/', async (req, res) => {
         dias_alerta: true,
         emails_cobranca: true,
         status: true,
+        status_anterior: true,
         observacao: true,
         criado_por: true,
         atualizado_em: true,
@@ -75,7 +76,7 @@ router.get('/', async (req, res) => {
     today.setHours(0,0,0,0);
 
     const updatedDocs = documentos.map(doc => {
-      if (doc.status === 'CANCELADO' || doc.status === 'RENOVADO' || doc.status === 'EM_ANALISE') {
+      if (doc.status === 'CANCELADO' || doc.status === 'RENOVADO' || doc.status === 'EM_ANALISE' || doc.status === 'EM_ESCLARECIMENTO') {
         return doc;
       }
       
@@ -317,6 +318,10 @@ router.delete('/:id', async (req, res) => {
       where: { documentoId: parsedId }
     });
 
+    await prisma.esclarecimento.deleteMany({
+      where: { entidade_tipo: 'cnd_documento', entidade_id: parsedId }
+    });
+
     await prisma.documento.delete({
       where: { id: parsedId }
     });
@@ -380,7 +385,12 @@ router.post('/:id/renovacoes', upload.single('pdf'), async (req, res) => {
     } else if (diffDays <= 30) {
       novoStatus = 'A_VENCER';
     }
-    updateData.status = novoStatus;
+    const docAtual = await prisma.documento.findUnique({ where: { id: parseInt(id) }, select: { status: true } });
+    if (docAtual?.status === 'EM_ESCLARECIMENTO') {
+      updateData.status_anterior = novoStatus;
+    } else {
+      updateData.status = novoStatus;
+    }
 
     await prisma.documento.update({
       where: { id: parseInt(id) },

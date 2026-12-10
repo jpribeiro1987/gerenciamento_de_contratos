@@ -4,6 +4,20 @@ import { GitBranch, CheckCircle2, Sparkles, Wrench, ShieldCheck, Plus, Trash2 } 
 
 const DEFAULT_RELEASES = [
   {
+    versao: 'v2.5.0',
+    data: '10/12/2026',
+    titulo: 'Fluxo de Pedido de Esclarecimento com Aprovação/Reprovação e Cobrança Diária de ITTs',
+    tipo: 'NOVO RECURSO',
+    itens: [
+      'Novo fluxo completo de Pedido de Esclarecimento nos módulos de Contratos, Instruções (ITT) e CNDs & Documentos, com status "Em Esclarecimento", restauração automática do status anterior e upload múltiplo com suporte a arrastar/soltar e colar prints (Ctrl+V).',
+      'Pop-up flutuante persistente no canto inferior direito para o perfil Gestor enquanto houver pendências abertas, com opção de salvar resposta parcial ou enviar resposta para aprovação do Administrador.',
+      'Fluxo de Aprovação e Reprovação pelo Administrador: ao aprovar, restaura o status anterior, encerra as cobranças e notifica o Gestor por e-mail e no sistema; ao reprovar, permite informar nova descrição detalhada com anexos/prints, devolvendo o item para pendência ativa e retomando cobranças diárias.',
+      'Nova aba "Esclarecimentos" com Relatórios Gerenciais completos (KPIs de volume, taxa de aprovação na 1ª tentativa, reprovações/rodadas, tempos de resposta do Gestor, análise do Admin e ciclo total, aging, cobranças enviadas, gráficos, exportação CSV e impressão).',
+      'Ajuste na regra de alertas automáticos das ITTs: notificações aos 90 e 60 dias antes do vencimento, passando a enviar cobranças diariamente a partir de 30 dias antes do vencimento (inclusive após expiradas) até a regularização.',
+      'Atualização do Manual do Sistema documentando as novas regras de cobrança e o fluxo de esclarecimentos.'
+    ]
+  },
+  {
     versao: 'v2.4.0',
     data: '20/10/2026',
     titulo: 'Destinatários de Cobrança por Registro & Controle de Versionamento',
@@ -109,7 +123,7 @@ const Versionamento = ({ userRole }) => {
   }, []);
 
   const allReleases = [...customReleases, ...DEFAULT_RELEASES];
-  const currentVersion = allReleases[0]?.versao || 'v2.4.0';
+  const currentVersion = allReleases[0]?.versao || 'v2.5.0';
 
   const handleAddRelease = async (e) => {
     e.preventDefault();

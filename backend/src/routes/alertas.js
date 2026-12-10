@@ -15,11 +15,25 @@ router.get('/', async (req, res) => {
     const historicoDocumentos = await prisma.historicoAlertaDocumento.findMany({
       include: { documento: { select: { titulo: true } } },
     });
+    const historicoEsclarecimentos = await prisma.esclarecimentoCobrancaLog.findMany({
+      include: { esclarecimento: true }
+    });
 
     const unified = [
       ...historicoContratos.map(a => ({ ...a, tipo: 'Contrato', nome: a.contrato?.empresa || `ID: ${a.contratoId}` })),
       ...historicoItts.map(a => ({ ...a, tipo: 'ITT', nome: a.itt?.titulo || `ID: ${a.ittId}` })),
-      ...historicoDocumentos.map(a => ({ ...a, tipo: 'Documento', nome: a.documento?.titulo || `ID: ${a.documentoId}` }))
+      ...historicoDocumentos.map(a => ({ ...a, tipo: 'Documento', nome: a.documento?.titulo || `ID: ${a.documentoId}` })),
+      ...historicoEsclarecimentos.map(a => ({
+        id: a.id,
+        data_envio: a.enviado_em,
+        destinatarios: a.destinatarios,
+        status_envio: a.tipo_envio === 'COBRANCA_MANUAL'
+          ? (a.status_envio === 'SUCESSO' ? 'SUCESSO_MANUAL' : 'ERRO_MANUAL')
+          : a.status_envio,
+        erro: a.erro,
+        tipo: `Esclarecimento (${a.tipo_envio})`,
+        nome: `Esclarecimento #${a.esclarecimentoId} (${a.esclarecimento?.entidade_tipo || ''})`
+      }))
     ];
 
     unified.sort((a, b) => new Date(b.data_envio) - new Date(a.data_envio));

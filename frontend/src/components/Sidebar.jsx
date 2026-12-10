@@ -1,7 +1,7 @@
 import React from 'react';
-import { LayoutDashboard, FileText, Users, Settings, LogOut, Grid, PlusCircle, Moon, Sun, Printer, Mail, BookOpen, GitBranch } from 'lucide-react';
+import { LayoutDashboard, FileText, Users, Settings, LogOut, Grid, PlusCircle, Moon, Sun, Printer, Mail, BookOpen, GitBranch, MessageSquareWarning } from 'lucide-react';
 
-const Sidebar = ({ activeTab, setActiveTab, userRole, onLogout, theme, setTheme }) => {
+const Sidebar = ({ activeTab, setActiveTab, userRole, onLogout, theme, setTheme, pendingClarificationsCount = 0, awaitingApprovalCount = 0 }) => {
   const toggleTheme = () => {
     setTheme(theme === 'theme-light' ? 'theme-dark' : 'theme-light');
   };
@@ -67,6 +67,43 @@ const Sidebar = ({ activeTab, setActiveTab, userRole, onLogout, theme, setTheme 
           <Printer size={20} />
           <span>Relatórios</span>
         </div>
+
+        {(userRole === 'ADMIN' || userRole === 'GESTOR') && (
+          <div 
+            className={`nav-item ${activeTab === 'esclarecimentos' ? 'active' : ''}`}
+            onClick={() => setActiveTab('esclarecimentos')}
+            style={{ justifyContent: 'space-between' }}
+          >
+            <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
+              <MessageSquareWarning size={20} />
+              <span>Esclarecimentos</span>
+            </div>
+            {userRole === 'GESTOR' && pendingClarificationsCount > 0 && (
+              <span style={{
+                background: '#7c3aed',
+                color: '#fff',
+                fontSize: '0.72rem',
+                fontWeight: 700,
+                padding: '2px 7px',
+                borderRadius: '999px'
+              }} title="Esclarecimentos pendentes para responder">
+                {pendingClarificationsCount}
+              </span>
+            )}
+            {userRole === 'ADMIN' && awaitingApprovalCount > 0 && (
+              <span style={{
+                background: '#2563eb',
+                color: '#fff',
+                fontSize: '0.72rem',
+                fontWeight: 700,
+                padding: '2px 7px',
+                borderRadius: '999px'
+              }} title="Esclarecimentos aguardando sua aprovação">
+                {awaitingApprovalCount}
+              </span>
+            )}
+          </div>
+        )}
 
         {userRole === 'ADMIN' && (
           <div 

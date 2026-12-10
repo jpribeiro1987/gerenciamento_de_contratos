@@ -19,6 +19,7 @@ const usersRoutes = require('./routes/users');
 const authRoutes = require('./routes/auth');
 const alertasRoutes = require('./routes/alertas');
 const ittsRouter = require('./routes/itts');
+const esclarecimentosRoutes = require('./routes/esclarecimentos');
 
 app.use('/api/auth', authRoutes);
 app.use('/api/setores', sectorsRoutes);
@@ -29,14 +30,17 @@ app.use('/api/documentos', documentosRoutes);
 app.use('/api/backup', backupRoutes);
 app.use('/api/alertas', alertasRoutes);
 app.use('/api/itts', ittsRouter);
+app.use('/api/esclarecimentos', esclarecimentosRoutes);
 
 // Simple healthcheck
 app.get('/health', (req, res) => res.json({ status: 'ok' }));
 
 const { initJobs } = require('./services/alertJob');
+const { ensureEsclarecimentosSchema } = require('./services/esclarecimentoMigration');
 const PORT = process.env.PORT || 3000;
 
 Promise.resolve()
+  .then(() => ensureEsclarecimentosSchema())
   .then(() => ittsRouter.consolidateIttAttachments())
   .then(() => initJobs())
   .then(() => {

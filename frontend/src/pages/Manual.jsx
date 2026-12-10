@@ -36,18 +36,27 @@ const Manual = () => {
 
         <h3 style={{ fontSize: '1.2rem', fontWeight: 600, marginTop: '16px', color: 'var(--text-main)' }}>3. Alertas Automáticos</h3>
         <p>
-          O sistema conta com um "robô" que roda todos os dias automaticamente pela manhã.<br/>
-          - Ele verifica os prazos definidos em cada contrato/documento (campo "Dias p/ Alerta").<br/>
-          - Se estiver dentro do prazo, ele dispara o e-mail sozinho para os responsáveis e muda o status para "A VENCER".<br/>
-          - Após o vencimento, ele enviará lembretes periódicos alertando que o item está "VENCIDO".
+          O sistema conta com um "robô" que roda todos os dias automaticamente no horário configurado.<br/>
+          - <b>Contratos e CNDs/Documentos:</b> Verifica o prazo definido no campo "Dias p/ Alerta". Dentro do prazo, altera o status para "A VENCER" e dispara alertas diários aos destinatários configurados; após o vencimento, altera para "VENCIDO" e mantém lembretes diários até regularização.<br/>
+          - <b>Instruções Técnicas (ITTs):</b> Envia notificações aos <b>90 e 60 dias</b> antes da revisão/vencimento. A partir de <b>30 dias antes do vencimento</b> (inclusive após vencida), a cobrança passa a ser enviada <b>diariamente</b> de forma contínua até que a situação seja regularizada.<br/>
+          - <b>Pedidos de Esclarecimento:</b> Enquanto houver esclarecimento aberto com o Gestor, o sistema envia cobranças diárias automáticas com link direto para resposta.
         </p>
 
-        <h3 style={{ fontSize: '1.2rem', fontWeight: 600, marginTop: '16px', color: 'var(--text-main)' }}>4. Fila de E-mails</h3>
+        <h3 style={{ fontSize: '1.2rem', fontWeight: 600, marginTop: '16px', color: 'var(--text-main)' }}>4. Pedido de Esclarecimento, Aprovação/Reprovação e Relatórios</h3>
         <p>
-          A aba <b>Fila de E-mails</b> funciona como um log de auditoria. Lá você pode verificar todos os e-mails que o sistema disparou, quando foram enviados, para quem foram e se houve algum erro de servidor no momento do envio.
+          Disponível nos módulos de <b>Contratos</b>, <b>Instruções (ITT)</b> e <b>CNDs & Documentos</b>:<br/>
+          - <b>Abertura (ADMIN):</b> Clique no ícone de pedido de esclarecimento na tabela ou altere o status do item para <b>Em Esclarecimento</b>. Informe a descrição obrigatória e anexe documentos ou cole prints diretamente com <b>Ctrl+V</b>. O status anterior fica salvo para restauração automática e o primeiro e-mail é disparado na hora.<br/>
+          - <b>Pop-up Persistente e Resposta (GESTOR):</b> Enquanto houver pendências vinculadas ao Gestor, um card fixo no canto inferior direito permanece visível em todas as telas (pode ser minimizado, mas nunca fechado definitivamente até responder). O Gestor pode <b>Salvar Resposta Parcial</b> (mantendo aberto e com cobranças) ou <b>Enviar Resposta para Aprovação</b> (pausa as cobranças e retira do pop-up até avaliação).<br/>
+          - <b>Avaliação (ADMIN):</b> Itens respondidos ficam em <b>Aguardando Aprovação</b> (com contador no menu <b>Esclarecimentos</b>). Ao <b>Aprovar</b>, o sistema restaura o status anterior, encerra definitivamente as cobranças e avisa o Gestor por e-mail e por notificação na tela. Ao <b>Reprovar</b>, o Admin registra uma nova descrição detalhada com anexos/prints, devolve o item como pendência ativa para o Gestor e retoma as cobranças diárias.<br/>
+          - <b>Relatórios Gerenciais (Esclarecimentos):</b> Mensura todo o trâmite com filtros por período, módulo, setor e status, exibindo KPIs de quantidade, taxa de aprovação na 1ª tentativa, reprovações/rodadas, tempo médio de resposta do Gestor, tempo de análise do Admin, ciclo total, aging, volume de cobranças, gráficos, exportação em CSV e impressão.
         </p>
 
-        <h3 style={{ fontSize: '1.2rem', fontWeight: 600, marginTop: '16px', color: 'var(--text-main)' }}>5. Configurações e Backup</h3>
+        <h3 style={{ fontSize: '1.2rem', fontWeight: 600, marginTop: '16px', color: 'var(--text-main)' }}>5. Fila de E-mails</h3>
+        <p>
+          A aba <b>Fila de E-mails</b> funciona como um log de auditoria unificado. Lá você pode verificar todos os e-mails disparados (Contratos, ITTs, Documentos e Esclarecimentos), quando foram enviados, para quem foram e se houve algum erro de servidor no momento do envio.
+        </p>
+
+        <h3 style={{ fontSize: '1.2rem', fontWeight: 600, marginTop: '16px', color: 'var(--text-main)' }}>6. Configurações e Backup</h3>
         <p>
           Na aba <b>Configurações</b> (visível apenas para ADMIN), você pode:<br/>
           - Customizar o servidor de e-mail (SMTP) responsável pelos disparos.<br/>

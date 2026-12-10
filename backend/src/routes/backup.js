@@ -6,6 +6,7 @@ const multer = require('multer');
 const AdmZip = require('adm-zip');
 const prisma = require('../prisma');
 const ittsRouter = require('./itts');
+const { ensureEsclarecimentosSchema } = require('../services/esclarecimentoMigration');
 
 const router = express.Router();
 
@@ -170,6 +171,7 @@ router.post('/restore', upload.single('backup'), async (req, res) => {
     if (typeof prisma.initPragma === 'function') {
       await prisma.initPragma();
     }
+    await ensureEsclarecimentosSchema();
     if (typeof ittsRouter.consolidateIttAttachments === 'function') {
       await ittsRouter.consolidateIttAttachments();
     }
