@@ -1,7 +1,24 @@
+const crypto = require('crypto');
 const jwt = require('jsonwebtoken');
 const prisma = require('../prisma');
 
-const JWT_SECRET = process.env.JWT_SECRET || 'super-secret-jwt-key-2026';
+let resolvedJwtSecret = (process.env.JWT_SECRET || '').trim();
+const WEAK_SECRETS = new Set([
+  'chave_segura_producao',
+  'chave_segura_local_dev',
+  'super-secret-jwt-key-2026',
+  'secret',
+  '123456'
+]);
+
+if (!resolvedJwtSecret) {
+  resolvedJwtSecret = crypto.randomBytes(48).toString('hex');
+  console.warn('[SECURITY WARNING] JWT_SECRET não definido no ambiente. Foi gerado um segredo aleatório efêmero (defina JWT_SECRET forte no .env para persistir sessões entre reinícios).');
+} else if (WEAK_SECRETS.has(resolvedJwtSecret) || resolvedJwtSecret.length < 24) {
+  console.warn('[SECURITY WARNING] JWT_SECRET configurado é fraco ou padrão. Recomenda-se gerar uma chave aleatória de 64 caracteres no .env.');
+}
+
+const JWT_SECRET = resolvedJwtSecret;
 
 async function authenticateToken(req, res, next) {
   try {
@@ -16,7 +33,6 @@ async function authenticateToken(req, res, next) {
 
     const decoded = jwt.verify(token, JWT_SECRET);
 
-    // Busca usuário atualizado no banco para garantir perfil e setores atuais
     const dbUser = await prisma.usuario.findUnique({
       where: { id: decoded.id },
       include: { setores: { select: { id: true, nome: true } } }
@@ -31,6 +47,7 @@ async function authenticateToken(req, res, next) {
       nome: dbUser.nome,
       email: dbUser.email,
       perfil: dbUser.perfil,
+      precisa_trocar_senha: Boolean(dbUser.precisa_trocar_senha),
       setores: dbUser.setores.map(s => s.id),
       setoresDetalhes: dbUser.setores
     };

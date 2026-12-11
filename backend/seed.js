@@ -1,5 +1,5 @@
 const { PrismaClient } = require('@prisma/client');
-const xlsx = require('xlsx');
+const ExcelJS = require('exceljs');
 const path = require('path');
 const fs = require('fs');
 
@@ -58,14 +58,18 @@ async function main() {
     return;
   }
 
-  const workbook = xlsx.readFile(excelPath);
-  const sheet = workbook.Sheets['Planilha2'];
+  const workbook = new ExcelJS.Workbook();
+  await workbook.xlsx.readFile(excelPath);
+  const sheet = workbook.getWorksheet('Planilha2');
   
   if (!sheet) {
     throw new Error("A aba 'Planilha2' não foi encontrada.");
   }
 
-  const rawData = xlsx.utils.sheet_to_json(sheet, { header: 1 });
+  const rawData = [];
+  sheet.eachRow((row) => {
+    rawData.push(row.values.slice(1));
+  });
   const headerIndex = rawData.findIndex(row => row && row.includes('Empresa'));
   
   if (headerIndex === -1) {

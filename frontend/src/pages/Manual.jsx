@@ -51,18 +51,28 @@ const Manual = () => {
           - <b>Relatórios Gerenciais (Esclarecimentos):</b> Mensura todo o trâmite com filtros por período, módulo, setor e status, exibindo KPIs de quantidade, taxa de aprovação na 1ª tentativa, reprovações/rodadas, tempo médio de resposta do Gestor, tempo de análise do Admin, ciclo total, aging, volume de cobranças, gráficos, exportação em CSV e impressão.
         </p>
 
-        <h3 style={{ fontSize: '1.2rem', fontWeight: 600, marginTop: '16px', color: 'var(--text-main)' }}>5. Fila de E-mails</h3>
+        <h3 style={{ fontSize: '1.2rem', fontWeight: 600, marginTop: '16px', color: 'var(--text-main)' }}>5. Elaboração e Revisão Contratual (Pré-Assinatura e Publicação)</h3>
         <p>
-          A aba <b>Fila de E-mails</b> funciona como um log de auditoria unificado. Lá você pode verificar todos os e-mails disparados (Contratos, ITTs, Documentos e Esclarecimentos), quando foram enviados, para quem foram e se houve algum erro de servidor no momento do envio.
+          A aba <b>Elaboração e Revisão Contratual</b> conduz o fluxo colaborativo de elaboração de novos contratos ou revisão de contratos já cadastrados antes da assinatura e publicação (com visualização em <b>Lista</b> ou <b>Quadro Kanban</b> e classificação de <b>Prioridade</b>):<br/>
+          - <b>Solicitação pelo Gestor & Atalho em Contratos:</b> Gestores podem clicar em <b>Solicitar Contrato / Revisão</b> (entrando em <b>Solicitado</b> para triagem do Setor de Contratos), e na aba <b>Contratos</b> há o botão direto <b>Iniciar Revisão</b> com badge ativo e trava contra revisões duplicadas.<br/>
+          - <b>Etapa 1 — Triagem & Modelos de Minuta:</b> O Admin pode usar um <b>Modelo de Minuta Padrão</b> da biblioteca (anexado automaticamente como v1), validar o checklist customizável, comparar <b>Antes × Depois</b> (variação de valor em R$ e % nas revisões) e disparar para análise paralela.<br/>
+          - <b>Etapas 2 e 3 — Análise Paralela & Comentários Rápidos:</b> <b>Área Técnica</b> e <b>Financeiro/Compras</b> emitem pareceres (<b>Aprovado</b>, <b>Aprovado com Ressalvas</b> ou <b>Reprovado</b>) com anexos/prints via <b>Ctrl+V</b>, e podem usar a aba <b>Comentários</b> para alinhamentos rápidos sem precisar reprovar a etapa.<br/>
+          - <b>Etapa 4 — Jurídico Terceirizado, Assinatura e Publicação:</b> Encaminhe a última minuta diretamente por e-mail ao escritório jurídico terceirizado (com contagem de <b>SLA externo</b>), anexe o parecer/print do advogado, acompanhe o <b>Status e Link de Assinatura</b>, configure o <b>Índice/Data de Reajuste</b> e publique automaticamente na aba <b>Contratos</b>.<br/>
+          - <b>SLA, Escalonamento, Dossiê e Excel:</b> O painel de <b>Indicadores & SLA por Área</b> mede Técnica, Financeiro e Jurídico Terceirizado, permite exportar em <b>Excel (.xlsx)</b>, gera <b>Dossiê/Ata imprimível completo</b> e escalona automaticamente com cópia ao Admin quando um prazo ultrapassar 3 dias de atraso.
         </p>
 
-        <h3 style={{ fontSize: '1.2rem', fontWeight: 600, marginTop: '16px', color: 'var(--text-main)' }}>6. Configurações e Backup</h3>
+        <h3 style={{ fontSize: '1.2rem', fontWeight: 600, marginTop: '16px', color: 'var(--text-main)' }}>6. Calendário Unificado, Reajustes e Projeção Financeira</h3>
         <p>
-          Na aba <b>Configurações</b> (visível apenas para ADMIN), você pode:<br/>
-          - Customizar o servidor de e-mail (SMTP) responsável pelos disparos.<br/>
-          - Modificar os textos e variáveis usadas nos e-mails de alerta.<br/>
-          - Fazer o <b>Download do Backup Completo</b>: Baixa todos os PDFs e o banco de dados em um arquivo .zip.<br/>
-          - Restaurar Backup: Permite subir um backup gerado anteriormente para recuperar dados perdidos.
+          - <b>Calendário Unificado:</b> A aba <b>Calendário</b> exibe em grade mensal todos os vencimentos de Contratos, Reajustes Contratuais, ITTs, CNDs/Documentos e Prazos de Elaboração/Revisão Contratual, com filtros por tipo e visualização diária.<br/>
+          - <b>Reajustes e Projeção Financeira:</b> Ao cadastrar ou editar um contrato, informe o <b>Índice de Reajuste</b> (IPCA, IGP-M, INPC, Fixo) e a <b>Data do Próximo Reajuste</b> para receber alertas automáticos (30, 15, 7 e 0 dias antes) e acompanhar o card de próximos reajustes e a <b>Projeção Financeira de 12 Meses</b> no Dashboard (com filtro por setor).<br/>
+          - <b>Filtros Combinados, Paginação e Excel (.xlsx):</b> Nas telas de Contratos, ITTs, Documentos e Relatórios, combine filtros por Status, Setor, Tipo e Busca, navegue por páginas e exporte planilhas formatadas em <b>Excel (.xlsx)</b>.
+        </p>
+
+        <h3 style={{ fontSize: '1.2rem', fontWeight: 600, marginTop: '16px', color: 'var(--text-main)' }}>7. Autoatendimento de Senha, Auditoria, Backup Automático e Armazenamento</h3>
+        <p>
+          - <b>Alterar Senha:</b> Qualquer usuário autenticado pode alterar sua própria senha pelo botão <b>Alterar Senha</b> no menu lateral. Ao criar um usuário ou redefinir senha pelo Admin, é possível exigir a troca obrigatória no próximo acesso.<br/>
+          - <b>Configurações, Fila de E-mails e Auditoria (ADMIN):</b> Dentro da aba <b>Configurações</b> estão reunidos o servidor SMTP, templates de e-mail, <b>Fila de E-mails</b>, <b>Trilha de Auditoria Geral</b> (com registro de logins, criações, edições, exclusões, backups e exportações) e <b>Backup Automático Agendado</b> com política de retenção.<br/>
+          - <b>Armazenamento de Anexos em Disco:</b> Novos anexos são gravados diretamente no disco (<code>uploads/</code>), mantendo o banco SQLite leve. Em <b>Configurações → Armazenamento de Anexos</b>, o Administrador pode migrar com segurança os anexos Base64 legados para o disco e compactar o <code>dev.db</code>.
         </p>
 
       </section>

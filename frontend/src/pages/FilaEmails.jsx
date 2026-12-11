@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import axios from 'axios';
 import { Mail, CheckCircle, AlertCircle, RefreshCw, Info, Trash2 } from 'lucide-react';
+import { notify, confirmAction } from '../utils/notify';
 
 const FilaEmails = ({ userRole }) => {
   const [alertas, setAlertas] = useState([]);
@@ -23,14 +24,20 @@ const FilaEmails = ({ userRole }) => {
   };
 
   const handleClearAlertas = async () => {
-    if (window.confirm('Tem certeza que deseja limpar todo o histórico de e-mails? Esta ação não pode ser desfeita.')) {
+    const ok = await confirmAction({
+      title: 'Limpar Histórico de E-mails',
+      message: 'Tem certeza que deseja limpar todo o histórico de e-mails? Esta ação não pode ser desfeita.',
+      confirmText: 'Limpar Histórico',
+      danger: true
+    });
+    if (ok) {
       try {
         await axios.delete('/api/alertas');
         setAlertas([]);
-        alert('Fila limpa com sucesso!');
+        notify.success('Fila limpa com sucesso!');
       } catch (err) {
         console.error(err);
-        alert('Erro ao limpar a fila.');
+        notify.error('Erro ao limpar a fila.');
       }
     }
   };

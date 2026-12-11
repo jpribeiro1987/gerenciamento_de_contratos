@@ -3,6 +3,8 @@ import axios from 'axios';
 import { X, Save, FileText, Plus, Trash2, Edit } from 'lucide-react';
 import SeletorEmailsCobranca from './SeletorEmailsCobranca';
 import ModalAbrirEsclarecimento from './ModalAbrirEsclarecimento';
+import { withAuthToken } from '../utils/authUrl';
+import { notify, confirmAction } from '../utils/notify';
 
 const ModalEditarContrato = ({ contrato, onClose, onSave }) => {
   const [setores, setSetores] = useState([]);
@@ -38,6 +40,8 @@ const ModalEditarContrato = ({ contrato, onClose, onSave }) => {
       ...contrato,
       data_contratacao: formatForInput(contrato.data_contratacao),
       data_vigencia_fim: formatForInput(contrato.data_vigencia_fim),
+      indice_reajuste: contrato.indice_reajuste || '',
+      data_proximo_reajuste: formatForInput(contrato.data_proximo_reajuste),
       valor: contrato.valor || '',
       prazo_rescisao_dias: contrato.prazo_rescisao_dias || 30,
       dias_alerta: contrato.dias_alerta || 30,
@@ -60,14 +64,21 @@ const ModalEditarContrato = ({ contrato, onClose, onSave }) => {
   };
 
   const handleDeleteAditivo = async (aditivoId) => {
-    if (window.confirm('Tem certeza que deseja excluir este aditivo?')) {
+    const ok = await confirmAction({
+      title: 'Excluir aditivo',
+      message: 'Tem certeza que deseja excluir este aditivo?',
+      confirmText: 'Excluir',
+      danger: true
+    });
+    if (ok) {
       try {
         await axios.delete(`/api/contratos/${contrato.id}/aditivos/${aditivoId}`);
+        notify.success('Aditivo excluído com sucesso.');
         fetchAditivos();
         onSave(); // atualiza a lista pai
       } catch (err) {
         console.error(err);
-        alert('Erro ao excluir aditivo');
+        notify.error('Erro ao excluir aditivo.');
       }
     }
   };
@@ -97,18 +108,22 @@ const ModalEditarContrato = ({ contrato, onClose, onSave }) => {
       const payload = new FormData();
       Object.keys(formData).forEach(key => {
         if (key === 'anexos') return; // Do not send back the base64 string
-        if (key === 'emails_cobranca') { payload.append(key, formData[key] || ''); return; }
+        if (key === 'emails_cobranca' || key === 'indice_reajuste' || key === 'data_proximo_reajuste') {
+          payload.append(key, formData[key] || '');
+          return;
+        }
         if (formData[key] !== null && formData[key] !== undefined && formData[key] !== '') {
           if ((key === 'pdf' || key === 'novo_pdf') && formData[key] instanceof File) { const safeName = formData[key].name.normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-zA-Z0-9.\-_ ]/g, ''); payload.append(key, formData[key], safeName); } else { payload.append(key, formData[key]); }
         }
       });
       
       const res = await axios.put(`/api/contratos/${contrato.id}`, payload);
+      notify.success('Contrato atualizado com sucesso!');
       onSave(res.data);
       onClose();
     } catch (error) {
       console.error(error);
-      alert('Erro ao atualizar contrato');
+      notify.error(error.response?.data?.error || 'Erro ao atualizar contrato.');
     } finally {
       setLoading(false);
     }
@@ -176,6 +191,24 @@ const ModalEditarContrato = ({ contrato, onClose, onSave }) => {
             </div>
           </div>
 
+          <div className="grid-2-col">
+            <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
+              <label style={labelStyle}>Índice de Reajuste</label>
+              <select name="indice_reajuste" value={formData.indice_reajuste || ''} onChange={handleChange} style={inputStyle}>
+                <option value="">Não aplicável / Não informado</option>
+                <option value="IPCA">IPCA</option>
+                <option value="IGP-M">IGP-M</option>
+                <option value="INPC">INPC</option>
+                <option value="FIXO">Percentual Fixo</option>
+                <option value="OUTRO">Outro Índice</option>
+              </select>
+            </div>
+            <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
+              <label style={labelStyle}>Data do Próximo Reajuste</label>
+              <input type="date" name="data_proximo_reajuste" value={formData.data_proximo_reajuste || ''} onChange={handleChange} style={inputStyle} />
+            </div>
+          </div>
+
           <div className="grid-3-col">
             <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
               <label style={labelStyle}>Status</label>
@@ -206,7 +239,7 @@ const ModalEditarContrato = ({ contrato, onClose, onSave }) => {
               {contrato.anexos && (
                 <div style={{ display: 'flex', alignItems: 'center', gap: '12px', marginTop: '4px' }}>
                   <a 
-                    href={`/api/contratos/${contrato.id}/anexo`} 
+                    href={withAuthToken(`/api/contratos/${contrato.id}/anexo`)} 
                     target="_blank" 
                     rel="noopener noreferrer"
                     style={{ display: 'flex', alignItems: 'center', gap: '4px', fontSize: '0.85rem', color: 'var(--primary)', textDecoration: 'none' }}
@@ -216,13 +249,14 @@ const ModalEditarContrato = ({ contrato, onClose, onSave }) => {
                   <button 
                     type="button"
                     onClick={async () => {
-                      if (!window.confirm('Tem certeza que deseja excluir o PDF atual?')) return;
+                      const ok = await confirmAction({ title: 'Excluir PDF', message: 'Tem certeza que deseja excluir o PDF atual?', confirmText: 'Excluir', danger: true });
+                      if (!ok) return;
                       try {
                         await axios.delete(`/api/contratos/${contrato.id}/anexo`);
-                        alert('PDF excluído com sucesso.');
+                        notify.success('PDF excluído com sucesso.');
                         onSave(); // trigger refresh
                       } catch (err) {
-                        alert('Erro ao excluir PDF.');
+                        notify.error('Erro ao excluir PDF.');
                       }
                     }}
                     style={{ background: 'none', border: 'none', color: 'var(--danger)', display: 'flex', alignItems: 'center', gap: '4px', fontSize: '0.85rem', cursor: 'pointer' }}
@@ -293,7 +327,7 @@ const ModalEditarContrato = ({ contrato, onClose, onSave }) => {
                 {a.anexos && (
                   <div style={{ marginTop: '12px', display: 'flex', alignItems: 'center', gap: '12px' }}>
                     <a 
-                      href={`/api/contratos/aditivos/${a.id}/anexo`}
+                      href={withAuthToken(`/api/contratos/aditivos/${a.id}/anexo`)}
                       target="_blank" 
                       rel="noopener noreferrer"
                       style={{ display: 'inline-flex', alignItems: 'center', gap: '4px', fontSize: '0.85rem', color: 'var(--primary)', textDecoration: 'none', background: 'rgba(59, 130, 246, 0.1)', padding: '4px 8px', borderRadius: '4px' }}

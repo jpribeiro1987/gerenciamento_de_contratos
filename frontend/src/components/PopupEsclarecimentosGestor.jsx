@@ -1,41 +1,54 @@
 import React, { useEffect, useState, useCallback } from 'react';
 import axios from 'axios';
-import { BellRing, ChevronDown, ChevronUp, MessageSquare, Clock, AlertTriangle, CheckCircle2, RotateCcw } from 'lucide-react';
+import { BellRing, ChevronDown, ChevronUp, MessageSquare, Clock, AlertTriangle, CheckCircle2, RotateCcw, FileCheck2 } from 'lucide-react';
 import ModalResponderEsclarecimento from './ModalResponderEsclarecimento';
+import ModalDetalheRevisaoContratual from './ModalDetalheRevisaoContratual';
 
-const PopupEsclarecimentosGestor = ({ userRole, onCountChange }) => {
+const PopupEsclarecimentosGestor = ({ userRole, userSetores = [], onCountChange, onRevisoesCountChange }) => {
   const [pendentes, setPendentes] = useState([]);
   const [aprovacoes, setAprovacoes] = useState([]);
+  const [revisoesPendentes, setRevisoesPendentes] = useState([]);
   const [minimized, setMinimized] = useState(false);
   const [selectedEsclarecimento, setSelectedEsclarecimento] = useState(null);
+  const [selectedRevisao, setSelectedRevisao] = useState(null);
 
   const fetchNotificacoes = useCallback(async () => {
     if (userRole !== 'GESTOR') {
       setPendentes([]);
       setAprovacoes([]);
+      setRevisoesPendentes([]);
       if (onCountChange) onCountChange(0);
+      if (onRevisoesCountChange) onRevisoesCountChange(0);
       return;
     }
     try {
-      const res = await axios.get('/api/esclarecimentos/notificacoes-gestor');
-      const items = Array.isArray(res.data?.pendentes) ? res.data.pendentes : [];
-      const aprov = Array.isArray(res.data?.aprovacoesRecentes) ? res.data.aprovacoesRecentes : [];
+      const [resEsc, resRev] = await Promise.all([
+        axios.get('/api/esclarecimentos/notificacoes-gestor'),
+        axios.get('/api/revisoes-contratuais/pendentes-gestor').catch(() => ({ data: [] }))
+      ]);
+      const items = Array.isArray(resEsc.data?.pendentes) ? resEsc.data.pendentes : [];
+      const aprov = Array.isArray(resEsc.data?.aprovacoesRecentes) ? resEsc.data.aprovacoesRecentes : [];
+      const revs = Array.isArray(resRev.data) ? resRev.data : [];
       setPendentes(items);
       setAprovacoes(aprov);
+      setRevisoesPendentes(revs);
       if (onCountChange) onCountChange(items.length);
+      if (onRevisoesCountChange) onRevisoesCountChange(revs.length);
     } catch (err) {
-      console.error('Erro ao buscar notificações de esclarecimentos:', err);
+      console.error('Erro ao buscar notificações do gestor:', err);
     }
-  }, [userRole, onCountChange]);
+  }, [userRole, onCountChange, onRevisoesCountChange]);
 
   useEffect(() => {
     fetchNotificacoes();
     const interval = setInterval(fetchNotificacoes, 30000);
     const handleRefresh = () => fetchNotificacoes();
     window.addEventListener('esclarecimentos-updated', handleRefresh);
+    window.addEventListener('revisoes-updated', handleRefresh);
     return () => {
       clearInterval(interval);
       window.removeEventListener('esclarecimentos-updated', handleRefresh);
+      window.removeEventListener('revisoes-updated', handleRefresh);
     };
   }, [fetchNotificacoes]);
 
@@ -48,7 +61,9 @@ const PopupEsclarecimentosGestor = ({ userRole, onCountChange }) => {
     }
   };
 
-  if (userRole !== 'GESTOR' || (pendentes.length === 0 && aprovacoes.length === 0)) {
+  const totalPendencias = pendentes.length + revisoesPendentes.length;
+
+  if (userRole !== 'GESTOR' || (totalPendencias === 0 && aprovacoes.length === 0)) {
     return null;
   }
 
@@ -137,8 +152,8 @@ const PopupEsclarecimentosGestor = ({ userRole, onCountChange }) => {
           </div>
         ))}
 
-        {/* Pop-up persistente de Pendências Abertas (NUNCA dispensável definitivamente) */}
-        {pendentes.length > 0 && (
+        {/* Pop-up persistente de Pendências Abertas (Esclarecimentos + Pareceres de Revisão Contratual) */}
+        {totalPendencias > 0 && (
           <div
             style={{
               width: minimized ? 'auto' : '390px',
@@ -164,17 +179,19 @@ const PopupEsclarecimentosGestor = ({ userRole, onCountChange }) => {
                 cursor: 'pointer',
                 userSelect: 'none'
               }}
-              title={minimized ? 'Clique para expandir pendências de esclarecimento' : 'Clique para minimizar'}
+              title={minimized ? 'Clique para expandir pendências' : 'Clique para minimizar'}
             >
               <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
                 <BellRing size={19} />
                 <div>
                   <div style={{ fontWeight: 700, fontSize: '0.92rem', lineHeight: 1.2 }}>
-                    {pendentes.length} {pendentes.length === 1 ? 'Esclarecimento Pendente' : 'Esclarecimentos Pendentes'}
+                    {totalPendencias} {totalPendencias === 1 ? 'Pendência Ativa' : 'Pendências Ativas'}
                   </div>
                   {!minimized && (
                     <div style={{ fontSize: '0.74rem', opacity: 0.9 }}>
-                      Responda e envie para aprovação para cessar cobranças
+                      {pendentes.length > 0 && `${pendentes.length} esclarecimento(s)`}
+                      {pendentes.length > 0 && revisoesPendentes.length > 0 && ' • '}
+                      {revisoesPendentes.length > 0 && `${revisoesPendentes.length} parecer(es) contratual`}
                     </div>
                   )}
                 </div>
@@ -315,6 +332,77 @@ const PopupEsclarecimentosGestor = ({ userRole, onCountChange }) => {
                     </div>
                   );
                 })}
+
+                {/* Revisões Contratuais aguardando parecer do setor do Gestor */}
+                {revisoesPendentes.map((revItem) => {
+                  const vencido = revItem.dias_para_prazo !== null && revItem.dias_para_prazo < 0;
+                  return (
+                    <div
+                      key={`rev-${revItem.etapaId}`}
+                      style={{
+                        border: `1px solid ${vencido ? 'rgba(239,68,68,0.45)' : 'rgba(79,70,229,0.35)'}`,
+                        borderRadius: '10px',
+                        padding: '12px',
+                        background: 'rgba(79, 70, 229, 0.05)',
+                        display: 'flex',
+                        flexDirection: 'column',
+                        gap: '8px'
+                      }}
+                    >
+                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '6px', flexWrap: 'wrap' }}>
+                        <span style={{
+                          fontSize: '0.72rem',
+                          fontWeight: 700,
+                          padding: '2px 8px',
+                          borderRadius: '999px',
+                          background: 'rgba(79, 70, 229, 0.16)',
+                          color: 'var(--primary)'
+                        }}>
+                          Elaboração e Revisão Contratual • {revItem.codigo_etapa}
+                        </span>
+                        {revItem.dias_para_prazo !== null && (
+                          <span style={{ fontSize: '0.74rem', color: vencido ? 'var(--danger)' : 'var(--warning)', fontWeight: 600, display: 'inline-flex', alignItems: 'center', gap: '4px' }}>
+                            <Clock size={12} />
+                            {vencido ? `Vencido há ${Math.abs(revItem.dias_para_prazo)}d` : (revItem.dias_para_prazo === 0 ? 'Vence hoje' : `${revItem.dias_para_prazo}d p/ prazo`)}
+                          </span>
+                        )}
+                      </div>
+
+                      <div style={{ fontWeight: 600, fontSize: '0.9rem', color: 'var(--text-main)' }}>
+                        {revItem.numero_processo} — {revItem.contraparte}
+                      </div>
+
+                      <div style={{ fontSize: '0.8rem', color: 'var(--text-muted)', display: '-webkit-box', WebkitLineClamp: 2, WebkitBoxOrient: 'vertical', overflow: 'hidden' }}>
+                        {revItem.objeto_resumido}
+                      </div>
+
+                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                        <span style={{ fontSize: '0.74rem', color: 'var(--text-muted)' }}>
+                          Minuta v{revItem.versao_minuta_atual} • Rodada {revItem.rodada}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => setSelectedRevisao({ id: revItem.revisaoId, tab: revItem.codigo_etapa })}
+                          style={{
+                            background: '#4f46e5',
+                            color: '#fff',
+                            border: 'none',
+                            padding: '6px 12px',
+                            borderRadius: '6px',
+                            fontSize: '0.8rem',
+                            fontWeight: 600,
+                            cursor: 'pointer',
+                            display: 'inline-flex',
+                            alignItems: 'center',
+                            gap: '6px'
+                          }}
+                        >
+                          <FileCheck2 size={14} /> Dar Parecer
+                        </button>
+                      </div>
+                    </div>
+                  );
+                })}
               </div>
             )}
           </div>
@@ -327,6 +415,19 @@ const PopupEsclarecimentosGestor = ({ userRole, onCountChange }) => {
           initialData={selectedEsclarecimento}
           onClose={() => setSelectedEsclarecimento(null)}
           onSuccess={() => {
+            fetchNotificacoes();
+          }}
+        />
+      )}
+
+      {selectedRevisao && (
+        <ModalDetalheRevisaoContratual
+          revisaoId={selectedRevisao.id}
+          initialTab={selectedRevisao.tab}
+          userRole={userRole}
+          userSetores={userSetores}
+          onClose={() => setSelectedRevisao(null)}
+          onUpdated={() => {
             fetchNotificacoes();
           }}
         />

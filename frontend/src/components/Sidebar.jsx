@@ -1,7 +1,7 @@
 import React from 'react';
-import { LayoutDashboard, FileText, Users, Settings, LogOut, Grid, PlusCircle, Moon, Sun, Printer, Mail, BookOpen, GitBranch, MessageSquareWarning } from 'lucide-react';
+import { LayoutDashboard, FileText, Users, Settings, LogOut, Grid, Moon, Sun, Printer, MessageSquareWarning, FileCheck2, Info, Calendar, KeyRound } from 'lucide-react';
 
-const Sidebar = ({ activeTab, setActiveTab, userRole, onLogout, theme, setTheme, pendingClarificationsCount = 0, awaitingApprovalCount = 0 }) => {
+const Sidebar = ({ activeTab, setActiveTab, userRole, onLogout, onOpenChangePassword, theme, setTheme, pendingClarificationsCount = 0, awaitingApprovalCount = 0, pendingRevisoesCount = 0 }) => {
   const toggleTheme = () => {
     setTheme(theme === 'theme-light' ? 'theme-dark' : 'theme-light');
   };
@@ -26,15 +26,13 @@ const Sidebar = ({ activeTab, setActiveTab, userRole, onLogout, theme, setTheme,
           <span>Dashboard</span>
         </div>
 
-        {userRole === 'ADMIN' && (
-          <div 
-            className={`nav-item ${activeTab === 'novo_contrato' ? 'active' : ''}`}
-            onClick={() => setActiveTab('novo_contrato')}
-          >
-            <PlusCircle size={20} />
-            <span>Novo Contrato</span>
-          </div>
-        )}
+        <div 
+          className={`nav-item ${activeTab === 'calendario' ? 'active' : ''}`}
+          onClick={() => setActiveTab('calendario')}
+        >
+          <Calendar size={20} />
+          <span>Calendário</span>
+        </div>
         
         <div 
           className={`nav-item ${activeTab === 'contratos' ? 'active' : ''}`}
@@ -42,6 +40,29 @@ const Sidebar = ({ activeTab, setActiveTab, userRole, onLogout, theme, setTheme,
         >
           <FileText size={20} />
           <span>Contratos</span>
+        </div>
+
+        <div 
+          className={`nav-item ${activeTab === 'revisao_contratual' ? 'active' : ''}`}
+          onClick={() => setActiveTab('revisao_contratual')}
+          style={{ justifyContent: 'space-between' }}
+        >
+          <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
+            <FileCheck2 size={20} />
+            <span>Elaboração e Revisão Contratual</span>
+          </div>
+          {userRole === 'GESTOR' && pendingRevisoesCount > 0 && (
+            <span style={{
+              background: '#4f46e5',
+              color: '#fff',
+              fontSize: '0.72rem',
+              fontWeight: 700,
+              padding: '2px 7px',
+              borderRadius: '999px'
+            }} title="Processos de Elaboração e Revisão Contratual aguardando parecer do seu setor">
+              {pendingRevisoesCount}
+            </span>
+          )}
         </div>
 
         <div 
@@ -125,32 +146,12 @@ const Sidebar = ({ activeTab, setActiveTab, userRole, onLogout, theme, setTheme,
           </div>
         )}
 
-        {userRole === 'ADMIN' && (
-          <div 
-            className={`nav-item ${activeTab === 'fila_emails' ? 'active' : ''}`}
-            onClick={() => setActiveTab('fila_emails')}
-          >
-            <Mail size={20} />
-            <span>Fila de E-mails</span>
-          </div>
-        )}
-
-        {userRole === 'ADMIN' && (
-          <div 
-            className={`nav-item ${activeTab === 'manual' ? 'active' : ''}`}
-            onClick={() => setActiveTab('manual')}
-          >
-            <BookOpen size={20} />
-            <span>Manual do Sistema</span>
-          </div>
-        )}
-
         <div 
-          className={`nav-item ${activeTab === 'versionamento' ? 'active' : ''}`}
-          onClick={() => setActiveTab('versionamento')}
+          className={`nav-item ${activeTab === 'sobre_sistema' ? 'active' : ''}`}
+          onClick={() => setActiveTab('sobre_sistema')}
         >
-          <GitBranch size={20} />
-          <span>Versionamento</span>
+          <Info size={20} />
+          <span>Sobre o Sistema</span>
         </div>
       </nav>
 
@@ -169,6 +170,22 @@ const Sidebar = ({ activeTab, setActiveTab, userRole, onLogout, theme, setTheme,
             {userRole}
           </div>
         </div>
+
+        {onOpenChangePassword && (
+          <button 
+            onClick={onOpenChangePassword}
+            style={{
+              display: 'flex', alignItems: 'center', gap: '12px', width: '100%',
+              padding: '10px 12px', borderRadius: '8px', border: '1px solid var(--panel-border)',
+              background: 'rgba(0,0,0,0.08)', color: 'var(--text-main)', cursor: 'pointer',
+              fontSize: '0.92rem', fontWeight: 500, transition: 'all 0.2s ease', justifyContent: 'center',
+              marginBottom: '10px'
+            }}
+          >
+            <KeyRound size={17} />
+            <span>Alterar Senha</span>
+          </button>
+        )}
 
         <button 
           onClick={toggleTheme}

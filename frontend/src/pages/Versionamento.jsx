@@ -4,6 +4,65 @@ import { GitBranch, CheckCircle2, Sparkles, Wrench, ShieldCheck, Plus, Trash2 } 
 
 const DEFAULT_RELEASES = [
   {
+    versao: 'v2.8.0',
+    data: '10/12/2026',
+    titulo: 'Evolução Completa do Módulo Elaboração e Revisão Contratual (Kanban, Jurídico Terceirizado, Comparativo e Modelos)',
+    tipo: 'NOVO RECURSO',
+    itens: [
+      'Atalho "Iniciar Revisão" direto na linha de cada contrato em Contratos, com badge "Em Revisão (REV-XXXX)" clicável e trava automática contra revisões duplicadas no mesmo contrato.',
+      'Solicitação de Novo Contrato / Revisão pelo perfil Gestor (status "Solicitado" com justificativa da demanda e notificação por e-mail ao Setor de Contratos para triagem).',
+      'Rastreabilidade completa do Jurídico Terceirizado na Etapa 4: disparo por e-mail anexando automaticamente a última versão da minuta + resumo das aprovações, cálculo de SLA externo no painel de indicadores e upload/print (Ctrl+V) do parecer do advogado.',
+      'Quadro comparativo "Antes × Depois" nas Revisões Contratuais exibindo variação de valor em R$ e %, vigência e quantidade de aditivos anteriores, além de campos de Índice/Data de Próximo Reajuste e Status/Link de Assinatura Digital na publicação.',
+      'Nova visualização em Quadro Kanban da esteira, classificação de Prioridade (Normal, Alta, Urgente), aba de Comentários Rápidos com anexos/prints e Dossiê/Ata imprimível completo.',
+      'Biblioteca de Modelos de Minuta Padrão (com clonagem automática como v1 ao abrir nova Elaboração) e Checklists Customizáveis + E-mail Padrão do Jurídico em Configurações.',
+      'Exportação em Excel (.xlsx) dos processos e do relatório de SLA por Área, registro completo na Trilha de Auditoria e escalonamento automático com cópia ao Admin após 3 dias de atraso.'
+    ]
+  },
+  {
+    versao: 'v2.7.0',
+    data: '10/12/2026',
+    titulo: 'Armazenamento em Disco, Backup Automático, Auditoria, Calendário, Projeção Financeira e Excel (.xlsx)',
+    tipo: 'NOVO RECURSO',
+    itens: [
+      'Armazenamento de novos anexos (Contratos, Aditivos, ITTs, Documentos e Revisões) diretamente em disco (uploads/) com leitura retrocompatível e ferramenta segura em Configurações para migrar anexos Base64 legados do SQLite para o disco e compactar o dev.db.',
+      'Backup Automático Agendado diário com política de retenção configurável (em dias), execução manual no servidor, download/exclusão pela interface, volume Docker dedicado e alerta por e-mail em caso de falha.',
+      'Trilha de Auditoria Geral (audit_logs) registrando logins, falhas de acesso, trocas de senha, criações, edições, exclusões, backups, restaurações e exportações, com tela de consulta filtrável e exportação em Excel.',
+      'Autoatendimento de Alteração de Senha no menu lateral e política opcional de troca obrigatória no primeiro acesso ou após redefinição pelo Administrador.',
+      'Notificações Toast não-bloqueantes e Modal de Confirmação moderno substituindo alertas e confirmações nativas do navegador.',
+      'Novo módulo de Calendário Unificado de Vencimentos (Contratos, Reajustes, ITTs, CNDs/Documentos e Prazos de Revisão Contratual).',
+      'Inteligência financeira no Dashboard: filtro global por setor, gráfico de Projeção Financeira Recorrente (12 meses), campos de Índice/Data de Próximo Reajuste nos contratos e alertas automáticos de reajuste.',
+      'Filtros combinados (Busca + Status + Setor + Tipo), paginação e exportação real para Excel (.xlsx) via ExcelJS (substituindo a biblioteca xlsx vulnerável).',
+      'Otimização de performance com Code-Splitting no frontend (React.lazy + divisão de chunks no Vite), suíte oficial de testes automatizados (npm test), pipeline CI no GitHub Actions e modelo Caddyfile.example para publicação com HTTPS.'
+    ]
+  },
+  {
+    versao: 'v2.6.1',
+    data: '10/12/2026',
+    titulo: 'Endurecimento de Segurança, Reorganização do Menu e Validação Jurídica Terceirizada',
+    tipo: 'MELHORIA',
+    itens: [
+      'Autenticação JWT obrigatória e controle de acesso por perfil (ADMIN/GESTOR/LEITURA) e setor aplicados em todas as rotas do backend (Contratos, ITTs, Documentos, Usuários, Setores, Configurações, Fila de E-mails, Backup e downloads de anexos).',
+      'Proteção contra força bruta (rate limiting) no login, revalidação de sessão via /api/auth/me, mascaramento de senha SMTP na API, remoção de segredo JWT hardcoded no Docker e headers HTTP de segurança no Express e Nginx.',
+      'Proteção contra Zip Slip e exaustão de memória (diskStorage) na restauração de backups, validação estrita de MIME + extensão em todos os uploads e escape HTML nos templates de e-mail.',
+      'Reorganização do menu lateral: criação da aba "Sobre o Sistema" (reunindo Manual e Versionamento) e inclusão da "Fila de E-mails" dentro de Configurações.',
+      'Inclusão dos campos de aprovação do Jurídico terceirizado (aprovado, data e advogado) na Etapa 4 de Consolidação e Publicação.'
+    ]
+  },
+  {
+    versao: 'v2.6.0',
+    data: '10/12/2026',
+    titulo: 'Módulo de Elaboração e Revisão Contratual (Pré-Assinatura) & SLA por Área',
+    tipo: 'NOVO RECURSO',
+    itens: [
+      'Nova aba "Elaboração e Revisão Contratual" com esteira completa de pré-assinatura em 4 etapas no sistema (Triagem Inicial, Validação Técnica, Financeiro/Compras e Consolidação/Publicação — mantendo a análise do Jurídico terceirizado de forma manual por e-mail).',
+      'Seleção entre "Elaboração de Novo Contrato" e "Revisão Contratual" vinculada a contratos já cadastrados, com preenchimento automático, visualizador do Contrato Original + Aditivos e atualização do contrato existente com registro de aditivo na publicação.',
+      'Unificação do botão "+ Novo Contrato" dentro da aba Contratos (no mesmo padrão da aba de Instruções ITT), simplificando o menu lateral.',
+      'Análise paralela multi-setor (Técnica e Financeiro/Compras) com controle de permissão por etapa, emissão de pareceres (Aprovado, Aprovado com Ressalvas, Reprovado), anexos/prints via Ctrl+V e disparo simultâneo de e-mails com link direto.',
+      'Versionamento de minutas (v1, v2, v3...) permitindo reenviar ajustes seletivamente apenas para áreas que solicitaram revisão, sem perder aprovações já concluídas.',
+      'Integração das pendências de parecer ao Pop-up Persistente do Gestor, cobrança automática diária quando o prazo limite estiver próximo ou vencido, geração de Dossiê/Ata imprimível e painel de Indicadores & SLA por Área.'
+    ]
+  },
+  {
     versao: 'v2.5.0',
     data: '10/12/2026',
     titulo: 'Fluxo de Pedido de Esclarecimento com Aprovação/Reprovação e Cobrança Diária de ITTs',
@@ -123,7 +182,7 @@ const Versionamento = ({ userRole }) => {
   }, []);
 
   const allReleases = [...customReleases, ...DEFAULT_RELEASES];
-  const currentVersion = allReleases[0]?.versao || 'v2.5.0';
+  const currentVersion = allReleases[0]?.versao || 'v2.6.1';
 
   const handleAddRelease = async (e) => {
     e.preventDefault();

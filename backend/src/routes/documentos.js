@@ -1,23 +1,55 @@
 const express = require('express');
+const path = require('path');
 const multer = require('multer');
 const { sendEmail } = require('../services/emailService');
 const { ensureInitialEmailsSnapshot, resolveEmailsCobranca } = require('../services/cobrancaHelper');
+const { authenticateToken, requireRoles } = require('../middleware/auth');
+const { saveBufferToDisk, readAttachment, deleteAttachmentIfDisk, normalizeAttachmentPreview } = require('../services/fileStorageService');
+const { logAudit } = require('../services/auditService');
 
 const router = express.Router();
 const prisma = require('../prisma');
 
+router.use(authenticateToken);
+
+const ALLOWED_DOC_MIMES = new Set([
+  'application/pdf',
+  'application/msword',
+  'application/vnd.openxmlformats-officedocument.wordprocessingml.document'
+]);
+const ALLOWED_DOC_EXTS = new Set(['.pdf', '.doc', '.docx']);
+
+function escapeHtml(str) {
+  return String(str || '')
+    .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;').replace(/'/g, '&#039;');
+}
+
 const upload = multer({ 
   storage: multer.memoryStorage(),
-  limits: { fileSize: 20 * 1024 * 1024, fieldSize: 20 * 1024 * 1024 } // Limite de 20MB
+  limits: { fileSize: 20 * 1024 * 1024, fieldSize: 20 * 1024 * 1024 },
+  fileFilter: (req, file, cb) => {
+    const ext = path.extname(file.originalname || '').toLowerCase();
+    if (ALLOWED_DOC_MIMES.has(file.mimetype) && ALLOWED_DOC_EXTS.has(ext)) {
+      cb(null, true);
+    } else {
+      cb(new Error('Tipo de arquivo não permitido. Envie apenas PDF, DOC ou DOCX.'));
+    }
+  }
 });
 
-// Get all Documentos
+// Get all Documentos (suporta filtros opcionais e paginação retrocompatível via ?page=&limit=)
 router.get('/', async (req, res) => {
-  const { setorId } = req.query;
+  const { setorId, status, search, tipo, page, limit } = req.query;
   
   try {
     const sectorMap = await ensureInitialEmailsSnapshot();
-    const whereClause = setorId ? { setorId: parseInt(setorId) } : {};
+    let whereClause = {};
+    if (req.user.perfil === 'GESTOR') {
+      whereClause = { setorId: { in: req.user.setores || [] } };
+    } else if (setorId && setorId !== 'TODOS') {
+      whereClause = { setorId: parseInt(setorId, 10) };
+    }
     
     const documentos = await prisma.documento.findMany({
       where: whereClause,
@@ -53,14 +85,14 @@ router.get('/', async (req, res) => {
       orderBy: { data_vigencia_fim: 'asc' }
     });
 
-    const documentosAnexos = await prisma.$queryRaw`SELECT id, SUBSTR(anexos, 1, 50) as mime FROM Documento WHERE anexos IS NOT NULL`;
-    const renovacoesAnexos = await prisma.$queryRaw`SELECT id, SUBSTR(anexos, 1, 50) as mime FROM RenovacaoDocumento WHERE anexos IS NOT NULL`;
+    const documentosAnexos = await prisma.$queryRaw`SELECT id, SUBSTR(anexos, 1, 80) as mime FROM Documento WHERE anexos IS NOT NULL`;
+    const renovacoesAnexos = await prisma.$queryRaw`SELECT id, SUBSTR(anexos, 1, 80) as mime FROM RenovacaoDocumento WHERE anexos IS NOT NULL`;
 
     const mapDocumentos = {};
-    for (const row of documentosAnexos) mapDocumentos[row.id] = row.mime;
+    for (const row of documentosAnexos) mapDocumentos[row.id] = normalizeAttachmentPreview(row.mime);
 
     const mapRenovacoes = {};
-    for (const row of renovacoesAnexos) mapRenovacoes[row.id] = row.mime;
+    for (const row of renovacoesAnexos) mapRenovacoes[row.id] = normalizeAttachmentPreview(row.mime);
 
     documentos.forEach(d => {
       d.emails_cobranca = resolveEmailsCobranca(d, sectorMap);
@@ -75,7 +107,7 @@ router.get('/', async (req, res) => {
     const today = new Date();
     today.setHours(0,0,0,0);
 
-    const updatedDocs = documentos.map(doc => {
+    let updatedDocs = documentos.map(doc => {
       if (doc.status === 'CANCELADO' || doc.status === 'RENOVADO' || doc.status === 'EM_ANALISE' || doc.status === 'EM_ESCLARECIMENTO') {
         return doc;
       }
@@ -97,6 +129,33 @@ router.get('/', async (req, res) => {
       return { ...doc, status: calcStatus };
     });
 
+    if (status && status !== 'TODOS') {
+      updatedDocs = updatedDocs.filter(d => d.status === status);
+    }
+    if (tipo && tipo !== 'TODOS') {
+      updatedDocs = updatedDocs.filter(d => d.tipo === tipo);
+    }
+    if (search && String(search).trim()) {
+      const q = String(search).trim().toLowerCase();
+      updatedDocs = updatedDocs.filter(d =>
+        (d.titulo || '').toLowerCase().includes(q) ||
+        (d.orgao_emissor || '').toLowerCase().includes(q) ||
+        (d.setor?.nome || '').toLowerCase().includes(q) ||
+        (d.observacao || '').toLowerCase().includes(q)
+      );
+    }
+
+    if (page !== undefined) {
+      const pageNum = Math.max(1, parseInt(page, 10) || 1);
+      const limitNum = Math.min(200, Math.max(1, parseInt(limit, 10) || 20));
+      const total = updatedDocs.length;
+      const start = (pageNum - 1) * limitNum;
+      return res.json({
+        data: updatedDocs.slice(start, start + limitNum),
+        pagination: { page: pageNum, limit: limitNum, total, totalPages: Math.max(1, Math.ceil(total / limitNum)) }
+      });
+    }
+
     res.json(updatedDocs);
   } catch (error) {
     res.status(500).json({ error: 'Erro ao buscar Documentos' });
@@ -104,13 +163,13 @@ router.get('/', async (req, res) => {
 });
 
 // Create new Documento
-router.post('/', upload.single('pdf'), async (req, res) => {
+router.post('/', requireRoles('ADMIN'), upload.single('pdf'), async (req, res) => {
   try {
     const data = req.body;
     
     let anexos = null;
     if (req.file) {
-      anexos = req.file.mimetype + '|' + req.file.buffer.toString('base64');
+      anexos = saveBufferToDisk('documentos', req.file.originalname, req.file.mimetype, req.file.buffer);
     }
 
     const newDoc = await prisma.documento.create({
@@ -128,6 +187,7 @@ router.post('/', upload.single('pdf'), async (req, res) => {
         anexos: anexos
       }
     });
+    await logAudit({ req, acao: 'CREATE', entidade: 'DOCUMENTO', entidadeId: newDoc.id, resumo: `Documento criado: ${newDoc.titulo}` });
     res.status(201).json(newDoc);
   } catch (error) {
     console.error(error);
@@ -136,10 +196,11 @@ router.post('/', upload.single('pdf'), async (req, res) => {
 });
 
 // Update Documento
-router.put('/:id', upload.single('pdf'), async (req, res) => {
+router.put('/:id', requireRoles('ADMIN'), upload.single('pdf'), async (req, res) => {
   try {
-    const { id } = req.params;
+    const parsedId = parseInt(req.params.id, 10);
     const data = req.body;
+    const existing = await prisma.documento.findUnique({ where: { id: parsedId }, select: { anexos: true } });
 
     const updateData = {};
     
@@ -155,13 +216,15 @@ router.put('/:id', upload.single('pdf'), async (req, res) => {
     if (data.status !== undefined) updateData.status = data.status;
 
     if (req.file) {
-      updateData.anexos = req.file.mimetype + '|' + req.file.buffer.toString('base64');
+      updateData.anexos = saveBufferToDisk('documentos', req.file.originalname, req.file.mimetype, req.file.buffer);
+      if (existing?.anexos) deleteAttachmentIfDisk(existing.anexos);
     }
 
     const updated = await prisma.documento.update({
-      where: { id: parseInt(id) },
+      where: { id: parsedId },
       data: updateData
     });
+    await logAudit({ req, acao: 'UPDATE', entidade: 'DOCUMENTO', entidadeId: updated.id, resumo: `Documento atualizado: ${updated.titulo}` });
     res.json(updated);
   } catch (error) {
     console.error(error);
@@ -172,42 +235,42 @@ router.put('/:id', upload.single('pdf'), async (req, res) => {
 // Download/View PDF
 router.get('/:id/anexo', async (req, res) => {
   try {
-    const { id } = req.params;
-    const doc = await prisma.documento.findUnique({ where: { id: parseInt(id) } });
+    const parsedId = parseInt(req.params.id, 10);
+    const doc = await prisma.documento.findUnique({ where: { id: parsedId } });
 
     if (!doc || !doc.anexos) {
       return res.status(404).json({ error: 'Anexo não encontrado' });
     }
-
-    let mimeType = 'application/pdf';
-    let base64Data = doc.anexos;
-    let extension = 'pdf';
-
-    if (doc.anexos.includes('|')) {
-      const parts = doc.anexos.split('|');
-      mimeType = parts[0];
-      base64Data = parts[1];
-      if (mimeType.includes('msword')) extension = 'doc';
-      if (mimeType.includes('wordprocessingml')) extension = 'docx';
+    if (req.user.perfil === 'GESTOR' && !(req.user.setores || []).includes(doc.setorId)) {
+      return res.status(403).json({ error: 'Sem permissão para acessar este anexo.' });
     }
 
-    const fileBuffer = Buffer.from(base64Data, 'base64');
-    res.setHeader('Content-Type', mimeType);
-    res.setHeader('Content-Disposition', `inline; filename="doc_${id}.${extension}"`);
-    res.send(fileBuffer);
+    const parsed = readAttachment(doc.anexos, ALLOWED_DOC_MIMES);
+    if (!parsed) {
+      return res.status(404).json({ error: 'Arquivo do anexo não encontrado.' });
+    }
+
+    const disposition = parsed.mimeType === 'application/pdf' ? 'inline' : 'attachment';
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('Content-Type', parsed.mimeType);
+    res.setHeader('Content-Disposition', `${disposition}; filename="doc_${parsedId}.${parsed.extension}"`);
+    res.send(parsed.buffer);
   } catch (error) {
     res.status(500).json({ error: 'Erro ao buscar anexo' });
   }
 });
 
 // Delete Documento PDF
-router.delete('/:id/anexo', async (req, res) => {
+router.delete('/:id/anexo', requireRoles('ADMIN'), async (req, res) => {
   try {
-    const { id } = req.params;
+    const parsedId = parseInt(req.params.id, 10);
+    const existing = await prisma.documento.findUnique({ where: { id: parsedId }, select: { anexos: true, titulo: true } });
+    if (existing?.anexos) deleteAttachmentIfDisk(existing.anexos);
     await prisma.documento.update({
-      where: { id: parseInt(id) },
+      where: { id: parsedId },
       data: { anexos: null }
     });
+    await logAudit({ req, acao: 'DELETE', entidade: 'DOCUMENTO', entidadeId: parsedId, resumo: `Anexo removido do documento ${existing?.titulo || parsedId}` });
     res.status(204).send();
   } catch (error) {
     res.status(500).json({ error: 'Erro ao remover anexo' });
@@ -215,7 +278,7 @@ router.delete('/:id/anexo', async (req, res) => {
 });
 
 // Send manual alert email
-router.post('/:id/alert-manual', async (req, res) => {
+router.post('/:id/alert-manual', requireRoles('ADMIN'), async (req, res) => {
   try {
     const { id } = req.params;
     const doc = await prisma.documento.findUnique({
@@ -274,8 +337,8 @@ router.post('/:id/alert-manual', async (req, res) => {
     html = html
       .replace(/vencer[áa] em {{dias}} dias/gi, prazoTexto)
       .replace(/{{tipo}}/g, 'Documento/CND')
-      .replace(/{{empresa}}/g, doc.titulo)
-      .replace(/{{setor}}/g, doc.setor.nome)
+      .replace(/{{empresa}}/g, escapeHtml(doc.titulo))
+      .replace(/{{setor}}/g, escapeHtml(doc.setor.nome))
       .replace(/{{dias}}/g, diasAbs)
       .replace(/{{prazo_texto}}/g, prazoTexto)
       .replace(/{{data_vencimento}}/g, dataFormatada)
@@ -305,10 +368,14 @@ router.post('/:id/alert-manual', async (req, res) => {
 });
 
 // Delete Documento
-router.delete('/:id', async (req, res) => {
+router.delete('/:id', requireRoles('ADMIN'), async (req, res) => {
   try {
-    const { id } = req.params;
-    const parsedId = parseInt(id);
+    const parsedId = parseInt(req.params.id, 10);
+    const existing = await prisma.documento.findUnique({ where: { id: parsedId }, include: { renovacoes: true } });
+    if (existing?.anexos) deleteAttachmentIfDisk(existing.anexos);
+    for (const r of (existing?.renovacoes || [])) {
+      if (r.anexos) deleteAttachmentIfDisk(r.anexos);
+    }
 
     await prisma.historicoAlertaDocumento.deleteMany({
       where: { documentoId: parsedId }
@@ -325,6 +392,8 @@ router.delete('/:id', async (req, res) => {
     await prisma.documento.delete({
       where: { id: parsedId }
     });
+
+    await logAudit({ req, acao: 'DELETE', entidade: 'DOCUMENTO', entidadeId: parsedId, resumo: `Documento excluído: ${existing?.titulo || parsedId}` });
     
     res.status(204).send();
   } catch (error) {
@@ -338,9 +407,14 @@ router.delete('/:id', async (req, res) => {
 // Get all renovacoes for a Documento
 router.get('/:id/renovacoes', async (req, res) => {
   try {
-    const { id } = req.params;
+    const parsedId = parseInt(req.params.id, 10);
+    const doc = await prisma.documento.findUnique({ where: { id: parsedId }, select: { id: true, setorId: true } });
+    if (!doc) return res.status(404).json({ error: 'Documento não encontrado' });
+    if (req.user.perfil === 'GESTOR' && !(req.user.setores || []).includes(doc.setorId)) {
+      return res.status(403).json({ error: 'Sem permissão para visualizar renovações deste documento.' });
+    }
     const renovacoes = await prisma.renovacaoDocumento.findMany({
-      where: { documentoId: parseInt(id) },
+      where: { documentoId: parsedId },
       orderBy: { criado_em: 'desc' }
     });
     res.json(renovacoes);
@@ -350,14 +424,14 @@ router.get('/:id/renovacoes', async (req, res) => {
 });
 
 // Create new renovacao
-router.post('/:id/renovacoes', upload.single('pdf'), async (req, res) => {
+router.post('/:id/renovacoes', requireRoles('ADMIN'), upload.single('pdf'), async (req, res) => {
   try {
     const { id } = req.params;
     const data = req.body;
     
     let anexos = null;
     if (req.file) {
-      anexos = req.file.mimetype + '|' + req.file.buffer.toString('base64');
+      anexos = saveBufferToDisk('renovacoes', req.file.originalname, req.file.mimetype, req.file.buffer);
     }
 
     const nova_data = new Date(data.nova_data_vigencia);
@@ -407,40 +481,42 @@ router.post('/:id/renovacoes', upload.single('pdf'), async (req, res) => {
 // Download/View Renovacao PDF
 router.get('/renovacoes/:idRenovacao/anexo', async (req, res) => {
   try {
-    const { idRenovacao } = req.params;
-    const renovacao = await prisma.renovacaoDocumento.findUnique({ where: { id: parseInt(idRenovacao) } });
+    const parsedRenId = parseInt(req.params.idRenovacao, 10);
+    const renovacao = await prisma.renovacaoDocumento.findUnique({
+      where: { id: parsedRenId },
+      include: { documento: { select: { id: true, setorId: true } } }
+    });
 
     if (!renovacao || !renovacao.anexos) {
       return res.status(404).json({ error: 'Anexo não encontrado' });
     }
-
-    let mimeType = 'application/pdf';
-    let base64Data = renovacao.anexos;
-    let extension = 'pdf';
-
-    if (renovacao.anexos.includes('|')) {
-      const parts = renovacao.anexos.split('|');
-      mimeType = parts[0];
-      base64Data = parts[1];
-      if (mimeType.includes('msword')) extension = 'doc';
-      if (mimeType.includes('wordprocessingml')) extension = 'docx';
+    if (req.user.perfil === 'GESTOR' && !(req.user.setores || []).includes(renovacao.documento?.setorId)) {
+      return res.status(403).json({ error: 'Sem permissão para acessar este anexo.' });
     }
 
-    const fileBuffer = Buffer.from(base64Data, 'base64');
-    res.setHeader('Content-Type', mimeType);
-    res.setHeader('Content-Disposition', `inline; filename="renovacao_${idRenovacao}.${extension}"`);
-    res.send(fileBuffer);
+    const parsed = readAttachment(renovacao.anexos, ALLOWED_DOC_MIMES);
+    if (!parsed) {
+      return res.status(404).json({ error: 'Arquivo do anexo não encontrado.' });
+    }
+
+    const disposition = parsed.mimeType === 'application/pdf' ? 'inline' : 'attachment';
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('Content-Type', parsed.mimeType);
+    res.setHeader('Content-Disposition', `${disposition}; filename="renovacao_${parsedRenId}.${parsed.extension}"`);
+    res.send(parsed.buffer);
   } catch (error) {
     res.status(500).json({ error: 'Erro ao buscar anexo' });
   }
 });
 
 // Delete renovacao PDF
-router.delete('/renovacoes/:idRenovacao/anexo', async (req, res) => {
+router.delete('/renovacoes/:idRenovacao/anexo', requireRoles('ADMIN'), async (req, res) => {
   try {
-    const { idRenovacao } = req.params;
+    const parsedId = parseInt(req.params.idRenovacao, 10);
+    const existing = await prisma.renovacaoDocumento.findUnique({ where: { id: parsedId }, select: { anexos: true } });
+    if (existing?.anexos) deleteAttachmentIfDisk(existing.anexos);
     await prisma.renovacaoDocumento.update({
-      where: { id: parseInt(idRenovacao) },
+      where: { id: parsedId },
       data: { anexos: null }
     });
     res.status(204).send();
@@ -450,9 +526,9 @@ router.delete('/renovacoes/:idRenovacao/anexo', async (req, res) => {
 });
 
 // Update renovacao
-router.put('/renovacoes/:idRenovacao', upload.single('pdf'), async (req, res) => {
+router.put('/renovacoes/:idRenovacao', requireRoles('ADMIN'), upload.single('pdf'), async (req, res) => {
   try {
-    const { idRenovacao } = req.params;
+    const parsedId = parseInt(req.params.idRenovacao, 10);
     const data = req.body;
     
     const updateData = {};
@@ -460,11 +536,13 @@ router.put('/renovacoes/:idRenovacao', upload.single('pdf'), async (req, res) =>
     if (data.nova_data_vigencia !== undefined) updateData.nova_data_vigencia = new Date(data.nova_data_vigencia);
     
     if (req.file) {
-      updateData.anexos = req.file.mimetype + '|' + req.file.buffer.toString('base64');
+      const existing = await prisma.renovacaoDocumento.findUnique({ where: { id: parsedId }, select: { anexos: true } });
+      if (existing?.anexos) deleteAttachmentIfDisk(existing.anexos);
+      updateData.anexos = saveBufferToDisk('renovacoes', req.file.originalname, req.file.mimetype, req.file.buffer);
     }
 
     const updated = await prisma.renovacaoDocumento.update({
-      where: { id: parseInt(idRenovacao) },
+      where: { id: parsedId },
       data: updateData
     });
     
@@ -476,11 +554,13 @@ router.put('/renovacoes/:idRenovacao', upload.single('pdf'), async (req, res) =>
 });
 
 // Delete renovacao
-router.delete('/renovacoes/:idRenovacao', async (req, res) => {
+router.delete('/renovacoes/:idRenovacao', requireRoles('ADMIN'), async (req, res) => {
   try {
-    const { idRenovacao } = req.params;
+    const parsedId = parseInt(req.params.idRenovacao, 10);
+    const existing = await prisma.renovacaoDocumento.findUnique({ where: { id: parsedId }, select: { anexos: true } });
+    if (existing?.anexos) deleteAttachmentIfDisk(existing.anexos);
     await prisma.renovacaoDocumento.delete({
-      where: { id: parseInt(idRenovacao) }
+      where: { id: parsedId }
     });
     res.status(204).send();
   } catch (error) {

@@ -3,6 +3,7 @@ import axios from 'axios';
 import { X, Save, FileText, Trash2 } from 'lucide-react';
 import SeletorEmailsCobranca from './SeletorEmailsCobranca';
 import ModalAbrirEsclarecimento from './ModalAbrirEsclarecimento';
+import { withAuthToken } from '../utils/authUrl';
 
 const ModalEditarItt = ({ itt, onClose, onSave }) => {
   const [setores, setSetores] = useState([]);
@@ -141,7 +142,7 @@ const ModalEditarItt = ({ itt, onClose, onSave }) => {
               {hasAnexo && (
                 <div style={{ display: 'flex', alignItems: 'center', gap: '12px', marginTop: '4px' }}>
                   <a 
-                    href={`/api/itts/${itt.id}/anexo?v=${itt.atualizado_em ? new Date(itt.atualizado_em).getTime() : Date.now()}`} 
+                    href={withAuthToken(`/api/itts/${itt.id}/anexo?v=${itt.atualizado_em ? new Date(itt.atualizado_em).getTime() : Date.now()}`)} 
                     target="_blank" 
                     rel="noopener noreferrer"
                     style={{ display: 'flex', alignItems: 'center', gap: '4px', fontSize: '0.85rem', color: 'var(--primary)', textDecoration: 'none' }}

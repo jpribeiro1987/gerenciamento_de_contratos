@@ -1,24 +1,74 @@
 const express = require('express');
+const path = require('path');
 const multer = require('multer');
 const { sendEmail } = require('../services/emailService');
 const { ensureInitialEmailsSnapshot, resolveEmailsCobranca } = require('../services/cobrancaHelper');
+const { authenticateToken, requireRoles } = require('../middleware/auth');
+const { saveBufferToDisk, readAttachment, deleteAttachmentIfDisk, normalizeAttachmentPreview } = require('../services/fileStorageService');
+const { logAudit } = require('../services/auditService');
 
 const router = express.Router();
 const prisma = require('../prisma');
 
-// Configuração do Multer para armazenamento em memória (para converter em Base64)
+router.use(authenticateToken);
+
+const ALLOWED_DOC_MIMES = new Set([
+  'application/pdf',
+  'application/msword',
+  'application/vnd.openxmlformats-officedocument.wordprocessingml.document'
+]);
+const ALLOWED_DOC_EXTS = new Set(['.pdf', '.doc', '.docx']);
+
+function escapeHtml(str) {
+  return String(str || '')
+    .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;').replace(/'/g, '&#039;');
+}
+
+// Configuração do Multer com validação estrita de tipo (PDF/DOC/DOCX)
 const upload = multer({ 
   storage: multer.memoryStorage(),
-  limits: { fileSize: 20 * 1024 * 1024, fieldSize: 20 * 1024 * 1024 } // Limite de 20MB
+  limits: { fileSize: 20 * 1024 * 1024, fieldSize: 20 * 1024 * 1024 }, // Limite de 20MB
+  fileFilter: (req, file, cb) => {
+    const ext = path.extname(file.originalname || '').toLowerCase();
+    if (ALLOWED_DOC_MIMES.has(file.mimetype) && ALLOWED_DOC_EXTS.has(ext)) {
+      cb(null, true);
+    } else {
+      cb(new Error('Tipo de arquivo não permitido. Envie apenas PDF, DOC ou DOCX.'));
+    }
+  }
 });
 
-// Get all contracts
+async function canAccessContract(user, contract) {
+  if (!user || !contract) return false;
+  if (user.perfil === 'ADMIN' || user.perfil === 'LEITURA') return true;
+  if (user.perfil === 'GESTOR') {
+    if ((user.setores || []).includes(contract.setorId)) return true;
+    // Permite acesso de leitura se o setor do gestor participa de uma Revisão Contratual vinculada a este contrato
+    const rev = await prisma.revisaoContratual.findFirst({
+      where: {
+        contrato_origem_id: contract.id,
+        etapas: { some: { setorId: { in: user.setores || [] } } }
+      },
+      select: { id: true }
+    });
+    if (rev) return true;
+  }
+  return false;
+}
+
+// Get all contracts (suporta filtros opcionais e paginação retrocompatível via ?page=&limit=)
 router.get('/', async (req, res) => {
-  const { setorId } = req.query;
+  const { setorId, status, search, page, limit } = req.query;
   
   try {
     const sectorMap = await ensureInitialEmailsSnapshot();
-    const whereClause = setorId ? { setorId: parseInt(setorId) } : {};
+    let whereClause = {};
+    if (req.user.perfil === 'GESTOR') {
+      whereClause = { setorId: { in: req.user.setores || [] } };
+    } else if (setorId && setorId !== 'TODOS') {
+      whereClause = { setorId: parseInt(setorId, 10) };
+    }
     
     const contracts = await prisma.contrato.findMany({
       where: whereClause,
@@ -34,6 +84,8 @@ router.get('/', async (req, res) => {
         data_contratacao: true,
         data_vigencia_fim: true,
         renovacao_automatica: true,
+        indice_reajuste: true,
+        data_proximo_reajuste: true,
         dias_alerta: true,
         emails_cobranca: true,
         status: true,
@@ -60,14 +112,14 @@ router.get('/', async (req, res) => {
       orderBy: { data_vigencia_fim: 'asc' }
     });
 
-    const contratosAnexos = await prisma.$queryRaw`SELECT id, SUBSTR(anexos, 1, 50) as mime FROM Contrato WHERE anexos IS NOT NULL`;
-    const aditivosAnexos = await prisma.$queryRaw`SELECT id, SUBSTR(anexos, 1, 50) as mime FROM Aditivo WHERE anexos IS NOT NULL`;
+    const contratosAnexos = await prisma.$queryRaw`SELECT id, SUBSTR(anexos, 1, 80) as mime FROM Contrato WHERE anexos IS NOT NULL`;
+    const aditivosAnexos = await prisma.$queryRaw`SELECT id, SUBSTR(anexos, 1, 80) as mime FROM Aditivo WHERE anexos IS NOT NULL`;
 
     const mapContratos = {};
-    for (const row of contratosAnexos) mapContratos[row.id] = row.mime;
+    for (const row of contratosAnexos) mapContratos[row.id] = normalizeAttachmentPreview(row.mime);
 
     const mapAditivos = {};
-    for (const row of aditivosAnexos) mapAditivos[row.id] = row.mime;
+    for (const row of aditivosAnexos) mapAditivos[row.id] = normalizeAttachmentPreview(row.mime);
 
     contracts.forEach(c => {
       c.emails_cobranca = resolveEmailsCobranca(c, sectorMap);
@@ -83,7 +135,7 @@ router.get('/', async (req, res) => {
     const today = new Date();
     today.setHours(0,0,0,0);
 
-    const updatedContracts = contracts.map(contract => {
+    let updatedContracts = contracts.map(contract => {
       if (contract.status === 'ENCERRADO' || contract.status === 'RENOVADO' || contract.status === 'EM_ANALISE' || contract.status === 'EM_ESCLARECIMENTO') {
         return contract;
       }
@@ -105,6 +157,29 @@ router.get('/', async (req, res) => {
       return { ...contract, status: calcStatus };
     });
 
+    if (status && status !== 'TODOS') {
+      updatedContracts = updatedContracts.filter(c => c.status === status);
+    }
+    if (search && String(search).trim()) {
+      const q = String(search).trim().toLowerCase();
+      updatedContracts = updatedContracts.filter(c =>
+        (c.empresa || '').toLowerCase().includes(q) ||
+        (c.setor?.nome || '').toLowerCase().includes(q) ||
+        (c.observacao || '').toLowerCase().includes(q)
+      );
+    }
+
+    if (page !== undefined) {
+      const pageNum = Math.max(1, parseInt(page, 10) || 1);
+      const limitNum = Math.min(200, Math.max(1, parseInt(limit, 10) || 20));
+      const total = updatedContracts.length;
+      const start = (pageNum - 1) * limitNum;
+      return res.json({
+        data: updatedContracts.slice(start, start + limitNum),
+        pagination: { page: pageNum, limit: limitNum, total, totalPages: Math.max(1, Math.ceil(total / limitNum)) }
+      });
+    }
+
     res.json(updatedContracts);
   } catch (error) {
     res.status(500).json({ error: 'Erro ao buscar contratos' });
@@ -112,13 +187,13 @@ router.get('/', async (req, res) => {
 });
 
 // Create new contract
-router.post('/', upload.single('pdf'), async (req, res) => {
+router.post('/', requireRoles('ADMIN'), upload.single('pdf'), async (req, res) => {
   try {
     const data = req.body;
     
     let anexos = null;
     if (req.file) {
-      anexos = req.file.mimetype + '|' + req.file.buffer.toString('base64');
+      anexos = saveBufferToDisk('contratos', req.file.originalname, req.file.mimetype, req.file.buffer);
     }
 
     const newContract = await prisma.contrato.create({
@@ -129,7 +204,9 @@ router.post('/', upload.single('pdf'), async (req, res) => {
         unidade_medida: data.unidade_medida || null,
         data_contratacao: data.data_contratacao ? new Date(data.data_contratacao) : null,
         data_vigencia_fim: data.data_vigencia_fim ? new Date(data.data_vigencia_fim) : null,
-        renovacao_automatica: data.renovacao_automatica === 'true',
+        renovacao_automatica: data.renovacao_automatica === 'true' || data.renovacao_automatica === true,
+        indice_reajuste: data.indice_reajuste || null,
+        data_proximo_reajuste: data.data_proximo_reajuste ? new Date(data.data_proximo_reajuste) : null,
         dias_alerta: data.dias_alerta ? parseInt(data.dias_alerta) : 30,
         emails_cobranca: data.emails_cobranca || '',
         prazo_rescisao_dias: data.prazo_rescisao_dias ? parseInt(data.prazo_rescisao_dias) : null,
@@ -138,6 +215,16 @@ router.post('/', upload.single('pdf'), async (req, res) => {
         anexos: anexos
       }
     });
+
+    await logAudit({
+      req,
+      acao: 'CREATE',
+      entidade: 'CONTRATO',
+      entidadeId: newContract.id,
+      resumo: `Contrato criado: ${newContract.empresa}`,
+      detalhes: { setorId: newContract.setorId, valor: newContract.valor, data_vigencia_fim: newContract.data_vigencia_fim }
+    });
+
     res.status(201).json(newContract);
   } catch (error) {
     console.error(error);
@@ -146,10 +233,12 @@ router.post('/', upload.single('pdf'), async (req, res) => {
 });
 
 // Update contract
-router.put('/:id', upload.single('pdf'), async (req, res) => {
+router.put('/:id', requireRoles('ADMIN'), upload.single('pdf'), async (req, res) => {
   try {
     const { id } = req.params;
+    const parsedId = parseInt(id, 10);
     const data = req.body;
+    const existing = await prisma.contrato.findUnique({ where: { id: parsedId } });
 
     const updateData = {};
     
@@ -160,6 +249,8 @@ router.put('/:id', upload.single('pdf'), async (req, res) => {
     if (data.data_contratacao !== undefined) updateData.data_contratacao = data.data_contratacao ? new Date(data.data_contratacao) : null;
     if (data.data_vigencia_fim !== undefined) updateData.data_vigencia_fim = data.data_vigencia_fim ? new Date(data.data_vigencia_fim) : null;
     if (data.renovacao_automatica !== undefined) updateData.renovacao_automatica = data.renovacao_automatica === 'true' || data.renovacao_automatica === true;
+    if (data.indice_reajuste !== undefined) updateData.indice_reajuste = data.indice_reajuste || null;
+    if (data.data_proximo_reajuste !== undefined) updateData.data_proximo_reajuste = data.data_proximo_reajuste ? new Date(data.data_proximo_reajuste) : null;
     if (data.dias_alerta !== undefined) updateData.dias_alerta = data.dias_alerta ? parseInt(data.dias_alerta) : 30;
     if (data.emails_cobranca !== undefined) updateData.emails_cobranca = data.emails_cobranca;
     if (data.prazo_rescisao_dias !== undefined) updateData.prazo_rescisao_dias = data.prazo_rescisao_dias ? parseInt(data.prazo_rescisao_dias) : null;
@@ -167,13 +258,24 @@ router.put('/:id', upload.single('pdf'), async (req, res) => {
     if (data.status !== undefined) updateData.status = data.status;
 
     if (req.file) {
-      updateData.anexos = req.file.mimetype + '|' + req.file.buffer.toString('base64');
+      updateData.anexos = saveBufferToDisk('contratos', req.file.originalname, req.file.mimetype, req.file.buffer);
+      if (existing?.anexos) deleteAttachmentIfDisk(existing.anexos);
     }
 
     const updated = await prisma.contrato.update({
-      where: { id: parseInt(id) },
+      where: { id: parsedId },
       data: updateData
     });
+
+    await logAudit({
+      req,
+      acao: 'UPDATE',
+      entidade: 'CONTRATO',
+      entidadeId: updated.id,
+      resumo: `Contrato atualizado: ${updated.empresa}`,
+      detalhes: { campos: Object.keys(updateData), status: updated.status }
+    });
+
     res.json(updated);
   } catch (error) {
     console.error(error);
@@ -185,41 +287,41 @@ router.put('/:id', upload.single('pdf'), async (req, res) => {
 router.get('/:id/anexo', async (req, res) => {
   try {
     const { id } = req.params;
-    const contract = await prisma.contrato.findUnique({ where: { id: parseInt(id) } });
+    const contract = await prisma.contrato.findUnique({ where: { id: parseInt(id, 10) } });
 
     if (!contract || !contract.anexos) {
       return res.status(404).json({ error: 'Anexo não encontrado' });
     }
-
-    let mimeType = 'application/pdf';
-    let base64Data = contract.anexos;
-    let extension = 'pdf';
-
-    if (contract.anexos.includes('|')) {
-      const parts = contract.anexos.split('|');
-      mimeType = parts[0];
-      base64Data = parts[1];
-      if (mimeType.includes('msword')) extension = 'doc';
-      if (mimeType.includes('wordprocessingml')) extension = 'docx';
+    if (!(await canAccessContract(req.user, contract))) {
+      return res.status(403).json({ error: 'Sem permissão para acessar este anexo.' });
     }
 
-    const fileBuffer = Buffer.from(base64Data, 'base64');
-    res.setHeader('Content-Type', mimeType);
-    res.setHeader('Content-Disposition', `inline; filename="contrato_${id}.${extension}"`);
-    res.send(fileBuffer);
+    const parsed = readAttachment(contract.anexos, ALLOWED_DOC_MIMES);
+    if (!parsed) {
+      return res.status(404).json({ error: 'Arquivo do anexo não encontrado.' });
+    }
+
+    const disposition = parsed.mimeType === 'application/pdf' ? 'inline' : 'attachment';
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('Content-Type', parsed.mimeType);
+    res.setHeader('Content-Disposition', `${disposition}; filename="contrato_${parseInt(id, 10)}.${parsed.extension}"`);
+    res.send(parsed.buffer);
   } catch (error) {
     res.status(500).json({ error: 'Erro ao buscar anexo' });
   }
 });
 
 // Delete contract PDF
-router.delete('/:id/anexo', async (req, res) => {
+router.delete('/:id/anexo', requireRoles('ADMIN'), async (req, res) => {
   try {
-    const { id } = req.params;
+    const parsedId = parseInt(req.params.id, 10);
+    const existing = await prisma.contrato.findUnique({ where: { id: parsedId }, select: { anexos: true, empresa: true } });
+    if (existing?.anexos) deleteAttachmentIfDisk(existing.anexos);
     await prisma.contrato.update({
-      where: { id: parseInt(id) },
+      where: { id: parsedId },
       data: { anexos: null }
     });
+    await logAudit({ req, acao: 'DELETE', entidade: 'CONTRATO', entidadeId: parsedId, resumo: `Anexo removido do contrato ${existing?.empresa || parsedId}` });
     res.status(204).send();
   } catch (error) {
     res.status(500).json({ error: 'Erro ao remover anexo' });
@@ -227,7 +329,7 @@ router.delete('/:id/anexo', async (req, res) => {
 });
 
 // Send manual alert email
-router.post('/:id/alert-manual', async (req, res) => {
+router.post('/:id/alert-manual', requireRoles('ADMIN'), async (req, res) => {
   try {
     const { id } = req.params;
     const contract = await prisma.contrato.findUnique({
@@ -286,8 +388,8 @@ router.post('/:id/alert-manual', async (req, res) => {
     html = html
       .replace(/vencer[áa] em {{dias}} dias/gi, prazoTexto)
       .replace(/{{tipo}}/g, 'Contrato')
-      .replace(/{{empresa}}/g, contract.empresa)
-      .replace(/{{setor}}/g, contract.setor.nome)
+      .replace(/{{empresa}}/g, escapeHtml(contract.empresa))
+      .replace(/{{setor}}/g, escapeHtml(contract.setor.nome))
       .replace(/{{dias}}/g, diasAbs)
       .replace(/{{prazo_texto}}/g, prazoTexto)
       .replace(/{{data_vencimento}}/g, dataFormatada)
@@ -317,10 +419,16 @@ router.post('/:id/alert-manual', async (req, res) => {
 });
 
 // Delete contract
-router.delete('/:id', async (req, res) => {
+router.delete('/:id', requireRoles('ADMIN'), async (req, res) => {
   try {
     const { id } = req.params;
-    const parsedId = parseInt(id);
+    const parsedId = parseInt(id, 10);
+    const existing = await prisma.contrato.findUnique({ where: { id: parsedId }, include: { aditivos: true } });
+
+    if (existing?.anexos) deleteAttachmentIfDisk(existing.anexos);
+    for (const ad of (existing?.aditivos || [])) {
+      if (ad.anexos) deleteAttachmentIfDisk(ad.anexos);
+    }
 
     // Apagar manualmente os registros dependentes para evitar erro de Foreign Key do SQLite
     await prisma.historicoAlerta.deleteMany({
@@ -338,6 +446,14 @@ router.delete('/:id', async (req, res) => {
     await prisma.contrato.delete({
       where: { id: parsedId }
     });
+
+    await logAudit({
+      req,
+      acao: 'DELETE',
+      entidade: 'CONTRATO',
+      entidadeId: parsedId,
+      resumo: `Contrato excluído: ${existing?.empresa || parsedId}`
+    });
     
     res.status(204).send();
   } catch (error) {
@@ -351,9 +467,14 @@ router.delete('/:id', async (req, res) => {
 // Get all aditivos for a contract
 router.get('/:id/aditivos', async (req, res) => {
   try {
-    const { id } = req.params;
+    const parsedId = parseInt(req.params.id, 10);
+    const contract = await prisma.contrato.findUnique({ where: { id: parsedId }, select: { id: true, setorId: true } });
+    if (!contract) return res.status(404).json({ error: 'Contrato não encontrado' });
+    if (!(await canAccessContract(req.user, contract))) {
+      return res.status(403).json({ error: 'Sem permissão para visualizar aditivos deste contrato.' });
+    }
     const aditivos = await prisma.aditivo.findMany({
-      where: { contratoId: parseInt(id) },
+      where: { contratoId: parsedId },
       orderBy: { criado_em: 'desc' }
     });
     res.json(aditivos);
@@ -363,14 +484,14 @@ router.get('/:id/aditivos', async (req, res) => {
 });
 
 // Create new aditivo
-router.post('/:id/aditivos', upload.single('pdf'), async (req, res) => {
+router.post('/:id/aditivos', requireRoles('ADMIN'), upload.single('pdf'), async (req, res) => {
   try {
     const { id } = req.params;
     const data = req.body;
     
     let anexos = null;
     if (req.file) {
-      anexos = req.file.mimetype + '|' + req.file.buffer.toString('base64');
+      anexos = saveBufferToDisk('aditivos', req.file.originalname, req.file.mimetype, req.file.buffer);
     }
 
     const nova_data = new Date(data.nova_data_vigencia);
@@ -428,40 +549,42 @@ router.post('/:id/aditivos', upload.single('pdf'), async (req, res) => {
 // Download/View Aditivo PDF
 router.get('/aditivos/:idAditivo/anexo', async (req, res) => {
   try {
-    const { idAditivo } = req.params;
-    const aditivo = await prisma.aditivo.findUnique({ where: { id: parseInt(idAditivo) } });
+    const parsedAditivoId = parseInt(req.params.idAditivo, 10);
+    const aditivo = await prisma.aditivo.findUnique({
+      where: { id: parsedAditivoId },
+      include: { contrato: { select: { id: true, setorId: true } } }
+    });
 
     if (!aditivo || !aditivo.anexos) {
       return res.status(404).json({ error: 'Anexo não encontrado' });
     }
-
-    let mimeType = 'application/pdf';
-    let base64Data = aditivo.anexos;
-    let extension = 'pdf';
-
-    if (aditivo.anexos.includes('|')) {
-      const parts = aditivo.anexos.split('|');
-      mimeType = parts[0];
-      base64Data = parts[1];
-      if (mimeType.includes('msword')) extension = 'doc';
-      if (mimeType.includes('wordprocessingml')) extension = 'docx';
+    if (!(await canAccessContract(req.user, aditivo.contrato))) {
+      return res.status(403).json({ error: 'Sem permissão para acessar este anexo.' });
     }
 
-    const fileBuffer = Buffer.from(base64Data, 'base64');
-    res.setHeader('Content-Type', mimeType);
-    res.setHeader('Content-Disposition', `inline; filename="aditivo_${idAditivo}.${extension}"`);
-    res.send(fileBuffer);
+    const parsed = readAttachment(aditivo.anexos, ALLOWED_DOC_MIMES);
+    if (!parsed) {
+      return res.status(404).json({ error: 'Arquivo do anexo não encontrado.' });
+    }
+
+    const disposition = parsed.mimeType === 'application/pdf' ? 'inline' : 'attachment';
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('Content-Type', parsed.mimeType);
+    res.setHeader('Content-Disposition', `${disposition}; filename="aditivo_${parsedAditivoId}.${parsed.extension}"`);
+    res.send(parsed.buffer);
   } catch (error) {
     res.status(500).json({ error: 'Erro ao buscar anexo' });
   }
 });
 
 // Delete aditivo PDF
-router.delete('/aditivos/:idAditivo/anexo', async (req, res) => {
+router.delete('/aditivos/:idAditivo/anexo', requireRoles('ADMIN'), async (req, res) => {
   try {
-    const { idAditivo } = req.params;
+    const parsedId = parseInt(req.params.idAditivo, 10);
+    const existing = await prisma.aditivo.findUnique({ where: { id: parsedId }, select: { anexos: true } });
+    if (existing?.anexos) deleteAttachmentIfDisk(existing.anexos);
     await prisma.aditivo.update({
-      where: { id: parseInt(idAditivo) },
+      where: { id: parsedId },
       data: { anexos: null }
     });
     res.status(204).send();
@@ -471,7 +594,7 @@ router.delete('/aditivos/:idAditivo/anexo', async (req, res) => {
 });
 
 // Delete aditivo
-router.delete('/:id/aditivos/:aditivoId', async (req, res) => {
+router.delete('/:id/aditivos/:aditivoId', requireRoles('ADMIN'), async (req, res) => {
   try {
     const { id, aditivoId } = req.params;
     
@@ -526,14 +649,16 @@ router.delete('/:id/aditivos/:aditivoId', async (req, res) => {
 });
 
 // Edit aditivo
-router.put('/:id/aditivos/:aditivoId', upload.single('pdf'), async (req, res) => {
+router.put('/:id/aditivos/:aditivoId', requireRoles('ADMIN'), upload.single('pdf'), async (req, res) => {
   try {
     const { id, aditivoId } = req.params;
     const data = req.body;
     
     let anexos = undefined;
     if (req.file) {
-      anexos = req.file.mimetype + '|' + req.file.buffer.toString('base64');
+      const existingAd = await prisma.aditivo.findUnique({ where: { id: parseInt(aditivoId, 10) }, select: { anexos: true } });
+      if (existingAd?.anexos) deleteAttachmentIfDisk(existingAd.anexos);
+      anexos = saveBufferToDisk('aditivos', req.file.originalname, req.file.mimetype, req.file.buffer);
     }
 
     const nova_data = new Date(data.nova_data_vigencia);

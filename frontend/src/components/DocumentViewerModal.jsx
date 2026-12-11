@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import { X, FileText, Download } from 'lucide-react';
+import { withAuthToken } from '../utils/authUrl';
 
 // documents: Array of { id, title, url }
 const DocumentViewerModal = ({ title, documents, onClose }) => {
@@ -8,6 +9,7 @@ const DocumentViewerModal = ({ title, documents, onClose }) => {
   if (!documents || documents.length === 0) return null;
 
   const selectedDoc = documents[selectedIndex];
+  const authUrl = withAuthToken(selectedDoc.url);
 
   return (
     <div style={overlayStyle}>
@@ -50,7 +52,7 @@ const DocumentViewerModal = ({ title, documents, onClose }) => {
             <div style={viewerHeaderStyle}>
               <span style={{ fontWeight: 600 }}>{selectedDoc.title}</span>
               <a 
-                href={selectedDoc.url} 
+                href={authUrl} 
                 download 
                 target="_blank" 
                 rel="noopener noreferrer"
@@ -65,7 +67,7 @@ const DocumentViewerModal = ({ title, documents, onClose }) => {
                 <h3 style={{ marginBottom: '8px' }}>Documento do Word</h3>
                 <p style={{ marginBottom: '24px' }}>Este formato não pode ser visualizado diretamente no navegador.</p>
                 <a 
-                  href={selectedDoc.url}
+                  href={authUrl}
                   download
                   style={{
                     background: 'var(--primary)', color: '#fff', padding: '10px 24px', borderRadius: '8px',
@@ -77,7 +79,7 @@ const DocumentViewerModal = ({ title, documents, onClose }) => {
               </div>
             ) : (
               <iframe 
-                src={selectedDoc.url} 
+                src={authUrl} 
                 style={{ width: '100%', height: '100%', border: 'none', background: '#333' }}
                 title={selectedDoc.title}
               />
@@ -97,7 +99,7 @@ const overlayStyle = {
   display: 'flex',
   alignItems: 'center',
   justifyContent: 'center',
-  zIndex: 1000
+  zIndex: 12000
 };
 
 const modalStyle = {

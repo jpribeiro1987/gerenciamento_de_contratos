@@ -1,5 +1,6 @@
 node_modules/
 .env
+backend/dev.db
 backend/dev.db-journal
 .DS_Store
 backend/prisma/dev.db
@@ -7,3 +8,12 @@ backend/prisma/dev.db-journal
 backend/prisma/dev.db-wal
 backend/prisma/dev.db-shm
 backend/uploads/
+backend/backups/
+backend/temp_uploads/
+backend/temp_restore*
+test_backup.zip
+backend/src/routes/test.zip
+backend/test.docx
+backend/get_users.js
+backend/test_hash.js
+backend/update_users_hash.js

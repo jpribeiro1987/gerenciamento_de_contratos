@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import axios from 'axios';
-import { Search, Edit, Trash2, AlertCircle, CheckCircle, Clock, FileText, Mail, Plus, MessageSquareWarning, History, MessageSquare, ShieldCheck } from 'lucide-react';
+import { Search, Edit, Trash2, AlertCircle, CheckCircle, Clock, FileText, Mail, Plus, MessageSquareWarning, History, MessageSquare, ShieldCheck, FileSpreadsheet } from 'lucide-react';
 import ModalEditarDocumento from '../components/ModalEditarDocumento';
 import ModalNovoDocumento from '../components/ModalNovoDocumento';
 import DocumentViewerModal from '../components/DocumentViewerModal';
@@ -8,12 +8,21 @@ import ModalAbrirEsclarecimento from '../components/ModalAbrirEsclarecimento';
 import ModalResponderEsclarecimento from '../components/ModalResponderEsclarecimento';
 import ModalHistoricoEsclarecimentos from '../components/ModalHistoricoEsclarecimentos';
 import ModalAvaliarEsclarecimento from '../components/ModalAvaliarEsclarecimento';
+import PaginationBar from '../components/PaginationBar';
+import { notify, confirmAction, downloadAuthBlob } from '../utils/notify';
 
 const Documentos = ({ userRole, userSector }) => {
   const [documentos, setDocumentos] = useState([]);
   const [filteredDocumentos, setFilteredDocumentos] = useState([]);
+  const [setores, setSetores] = useState([]);
   const [resumoEsclarecimentos, setResumoEsclarecimentos] = useState({});
   const [search, setSearch] = useState('');
+  const [statusFilter, setStatusFilter] = useState('TODOS');
+  const [tipoFilter, setTipoFilter] = useState('TODOS');
+  const [setorFilter, setSetorFilter] = useState('TODOS');
+  const [page, setPage] = useState(1);
+  const [pageSize, setPageSize] = useState(15);
+  const [exporting, setExporting] = useState(false);
   const [editingDoc, setEditingDoc] = useState(null);
   const [isCreating, setIsCreating] = useState(false);
   const [viewerData, setViewerData] = useState(null);
@@ -24,6 +33,9 @@ const Documentos = ({ userRole, userSector }) => {
 
   useEffect(() => {
     fetchDocumentos();
+    if (userRole === 'ADMIN' || userRole === 'LEITURA') {
+      axios.get('/api/setores').then(res => setSetores(res.data || [])).catch(() => {});
+    }
     const onUpdated = () => fetchDocumentos();
     window.addEventListener('esclarecimentos-updated', onUpdated);
     return () => window.removeEventListener('esclarecimentos-updated', onUpdated);
@@ -48,17 +60,43 @@ const Documentos = ({ userRole, userSector }) => {
   };
 
   useEffect(() => {
-    if (search.trim() === '') {
-      setFilteredDocumentos(documentos);
-    } else {
+    let list = documentos;
+    if (statusFilter !== 'TODOS') list = list.filter(d => d.status === statusFilter);
+    if (tipoFilter !== 'TODOS') list = list.filter(d => d.tipo === tipoFilter);
+    if (setorFilter !== 'TODOS') list = list.filter(d => String(d.setorId) === String(setorFilter));
+    if (search.trim() !== '') {
       const lower = search.toLowerCase();
-      setFilteredDocumentos(documentos.filter(d => 
-        d.titulo.toLowerCase().includes(lower) || 
+      list = list.filter(d => 
+        (d.titulo || '').toLowerCase().includes(lower) || 
         (d.setor?.nome || '').toLowerCase().includes(lower) ||
-        (d.tipo || '').toLowerCase().includes(lower)
-      ));
+        (d.tipo || '').toLowerCase().includes(lower) ||
+        (d.orgao_emissor || '').toLowerCase().includes(lower)
+      );
     }
-  }, [search, documentos]);
+    setFilteredDocumentos(list);
+    setPage(1);
+  }, [search, statusFilter, tipoFilter, setorFilter, documentos]);
+
+  const paginatedDocumentos = pageSize === 'ALL'
+    ? filteredDocumentos
+    : filteredDocumentos.slice((page - 1) * pageSize, page * pageSize);
+
+  const handleExportExcel = async () => {
+    setExporting(true);
+    try {
+      const params = new URLSearchParams();
+      if (statusFilter !== 'TODOS') params.set('status', statusFilter);
+      if (tipoFilter !== 'TODOS') params.set('tipo', tipoFilter);
+      if (setorFilter !== 'TODOS') params.set('setorId', setorFilter);
+      if (search.trim()) params.set('search', search.trim());
+      await downloadAuthBlob(`/api/export/documentos?${params.toString()}`, `documentos_${new Date().toISOString().slice(0, 10)}.xlsx`);
+      notify.success('Planilha Excel de Documentos exportada!');
+    } catch (err) {
+      notify.error(err.response?.data?.error || 'Erro ao exportar Excel.');
+    } finally {
+      setExporting(false);
+    }
+  };
 
   const getStatusBadge = (doc) => {
     const status = doc.status;
@@ -110,25 +148,37 @@ const Documentos = ({ userRole, userSector }) => {
   };
 
   const handleDelete = async (id, titulo) => {
-    if (window.confirm(`Tem certeza que deseja excluir o documento "${titulo}"?`)) {
+    const ok = await confirmAction({
+      title: 'Excluir Documento',
+      message: `Tem certeza que deseja excluir o documento "${titulo}"?`,
+      confirmText: 'Excluir',
+      danger: true
+    });
+    if (ok) {
       try {
         await axios.delete(`/api/documentos/${id}`);
         setDocumentos(documentos.filter(d => d.id !== id));
+        notify.success('Documento excluído com sucesso.');
       } catch (err) {
         console.error(err);
-        alert('Erro ao excluir Documento.');
+        notify.error('Erro ao excluir Documento.');
       }
     }
   };
 
   const handleSendAlert = async (id, titulo) => {
-    if (window.confirm(`Deseja enviar um e-mail de alerta manual para o documento "${titulo}"?`)) {
+    const ok = await confirmAction({
+      title: 'Enviar Alerta Manual',
+      message: `Deseja enviar um e-mail de alerta manual para o documento "${titulo}"?`,
+      confirmText: 'Enviar E-mail'
+    });
+    if (ok) {
       try {
         await axios.post(`/api/documentos/${id}/alert-manual`);
-        alert('E-mail enviado com sucesso!');
+        notify.success('E-mail de alerta enviado com sucesso!');
       } catch (err) {
         console.error(err);
-        alert('Erro ao enviar e-mail.');
+        notify.error(err.response?.data?.error || 'Erro ao enviar e-mail.');
       }
     }
   };
@@ -160,7 +210,7 @@ const Documentos = ({ userRole, userSector }) => {
       }
       
       if (docs.length === 0) {
-        alert('Nenhum PDF encontrado para este documento.');
+        notify.warning('Nenhum PDF encontrado para este documento.');
         return;
       }
       
@@ -169,57 +219,114 @@ const Documentos = ({ userRole, userSector }) => {
         documents: docs
       });
     } catch (err) {
-      alert('Erro ao carregar documentos.');
+      notify.error('Erro ao carregar documentos.');
     }
   };
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: '24px' }}>
-      <header style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+      <header style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '12px' }}>
         <div>
           <h1 style={{ fontSize: '1.8rem', fontWeight: 600 }}>CNDs, Alvarás e Documentos</h1>
           <p style={{ color: 'var(--text-muted)', marginTop: '8px' }}>
             Acompanhe o vencimento das certidões e adicione renovações.
           </p>
         </div>
-        {userRole === 'ADMIN' && (
-          <button 
-            onClick={() => setIsCreating(true)}
+        <div style={{ display: 'flex', gap: '10px', flexWrap: 'wrap' }}>
+          <button
+            type="button"
+            onClick={handleExportExcel}
+            disabled={exporting}
             style={{
-              background: 'var(--primary)',
+              background: '#10b981',
               color: '#fff',
               border: 'none',
-              padding: '10px 20px',
+              padding: '10px 16px',
               borderRadius: '8px',
               fontWeight: 600,
-              cursor: 'pointer',
+              cursor: exporting ? 'not-allowed' : 'pointer',
               display: 'flex',
               alignItems: 'center',
               gap: '8px'
             }}
           >
-            <Plus size={18} /> Novo Documento
+            <FileSpreadsheet size={18} /> {exporting ? 'Exportando...' : 'Exportar Excel'}
           </button>
-        )}
+          {userRole === 'ADMIN' && (
+            <button 
+              onClick={() => setIsCreating(true)}
+              style={{
+                background: 'var(--primary)',
+                color: '#fff',
+                border: 'none',
+                padding: '10px 20px',
+                borderRadius: '8px',
+                fontWeight: 600,
+                cursor: 'pointer',
+                display: 'flex',
+                alignItems: 'center',
+                gap: '8px'
+              }}
+            >
+              <Plus size={18} /> Novo Documento
+            </button>
+          )}
+        </div>
       </header>
 
-      <section className="glass-card" style={{ display: 'flex', gap: '12px', alignItems: 'center' }}>
-        <Search size={20} color="var(--text-muted)" />
-        <input 
-          type="text" 
-          placeholder="Pesquisar por título, tipo ou setor..." 
-          value={search}
-          onChange={(e) => setSearch(e.target.value)}
-          style={{
-            background: 'transparent',
-            border: 'none',
-            color: 'var(--text-main)',
-            outline: 'none',
-            flex: 1,
-            fontSize: '1rem',
-            fontFamily: 'inherit'
-          }}
-        />
+      <section className="glass-card" style={{ display: 'flex', gap: '12px', alignItems: 'center', flexWrap: 'wrap' }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flex: '1 1 220px' }}>
+          <Search size={18} color="var(--text-muted)" />
+          <input 
+            type="text" 
+            placeholder="Pesquisar por título, órgão emissor ou setor..." 
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
+            style={{
+              background: 'transparent',
+              border: 'none',
+              color: 'var(--text-main)',
+              outline: 'none',
+              flex: 1,
+              fontSize: '0.96rem',
+              fontFamily: 'inherit'
+            }}
+          />
+        </div>
+        <select
+          value={tipoFilter}
+          onChange={(e) => setTipoFilter(e.target.value)}
+          style={{ padding: '8px 12px', borderRadius: '8px', border: '1px solid var(--panel-border)', background: 'var(--panel-bg)', color: 'var(--text-main)', fontSize: '0.88rem' }}
+        >
+          <option value="TODOS">Todos os Tipos</option>
+          <option value="CND">CND</option>
+          <option value="CERTIFICADO">Certificado</option>
+          <option value="ALVARA">Alvará</option>
+          <option value="OUTROS">Outros</option>
+        </select>
+        <select
+          value={statusFilter}
+          onChange={(e) => setStatusFilter(e.target.value)}
+          style={{ padding: '8px 12px', borderRadius: '8px', border: '1px solid var(--panel-border)', background: 'var(--panel-bg)', color: 'var(--text-main)', fontSize: '0.88rem' }}
+        >
+          <option value="TODOS">Todos os Status</option>
+          <option value="VIGENTE">Vigente</option>
+          <option value="A_VENCER">A Vencer</option>
+          <option value="VENCIDO">Vencido</option>
+          <option value="EM_ESCLARECIMENTO">Em Esclarecimento</option>
+          <option value="RENOVADO">Renovado</option>
+          <option value="CANCELADO">Cancelado</option>
+        </select>
+        {(userRole === 'ADMIN' || userRole === 'LEITURA') && setores.length > 0 && (
+          <select
+            value={setorFilter}
+            onChange={(e) => setSetorFilter(e.target.value)}
+            style={{ padding: '8px 12px', borderRadius: '8px', border: '1px solid var(--panel-border)', background: 'var(--panel-bg)', color: 'var(--text-main)', fontSize: '0.88rem' }}
+          >
+            <option value="TODOS">Todos os Setores</option>
+            {setores.map(s => <option key={s.id} value={s.id}>{s.nome}</option>)}
+          </select>
+        )}
       </section>
 
       <section className="glass-card table-container">
@@ -236,7 +343,7 @@ const Documentos = ({ userRole, userSector }) => {
             </tr>
           </thead>
           <tbody>
-            {filteredDocumentos.map(d => (
+            {paginatedDocumentos.map(d => (
               <tr key={d.id}>
                 <td>
                   <span style={{ 
@@ -357,6 +464,13 @@ const Documentos = ({ userRole, userSector }) => {
             )}
           </tbody>
         </table>
+        <PaginationBar
+          total={filteredDocumentos.length}
+          page={page}
+          pageSize={pageSize}
+          onPageChange={setPage}
+          onPageSizeChange={setPageSize}
+        />
       </section>
 
       {editingDoc && (

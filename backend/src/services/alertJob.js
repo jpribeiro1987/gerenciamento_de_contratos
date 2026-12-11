@@ -3,8 +3,16 @@ const prisma = require('../prisma');
 const { sendEmail } = require('./emailService');
 const { ensureInitialEmailsSnapshot, resolveEmailsCobranca } = require('./cobrancaHelper');
 const { getEntityInfo, enviarEmailCobrancaEsclarecimento } = require('./esclarecimentoEmailService');
+const { enviarEmailCobrancaPrazoRevisao } = require('./revisaoContratualEmailService');
+const { scheduleAutoBackupJob } = require('./autoBackupService');
 
 let currentCronTask = null;
+
+function escapeHtml(str) {
+  return String(str || '')
+    .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;').replace(/'/g, '&#039;');
+}
 
 async function scheduleAlertJob(timeString = "06:00") {
   if (currentCronTask) {
@@ -19,9 +27,11 @@ async function scheduleAlertJob(timeString = "06:00") {
   currentCronTask = cron.schedule(cronExpression, async () => {
     console.log(`[AlertJob] Executando verificação diária... (${new Date().toLocaleString()})`);
     await checkContractsAndAlert();
+    await checkReajustesAndAlert();
     await checkIttsAndAlert();
     await checkDocumentosAndAlert();
     await checkEsclarecimentosAndAlert();
+    await checkRevisoesContratuaisAndAlert();
   }, {
     timezone: "America/Sao_Paulo"
   });
@@ -116,8 +126,8 @@ async function checkContractsAndAlert() {
           html = html
             .replace(/vencer[áa] em {{dias}} dias/gi, prazoTexto)
             .replace(/{{tipo}}/g, 'Contrato')
-            .replace(/{{empresa}}/g, contract.empresa)
-            .replace(/{{setor}}/g, contract.setor.nome)
+            .replace(/{{empresa}}/g, escapeHtml(contract.empresa))
+            .replace(/{{setor}}/g, escapeHtml(contract.setor.nome))
             .replace(/{{dias}}/g, diasAbs)
             .replace(/{{prazo_texto}}/g, prazoTexto)
             .replace(/{{data_vencimento}}/g, dataFormatada)
@@ -250,8 +260,8 @@ async function checkIttsAndAlert() {
             .replace(/tem revisão\/vencimento em {{dias}} dias/gi, prazoTexto)
             .replace(/vencer[áa] em {{dias}} dias/gi, prazoTexto)
             .replace(/{{tipo}}/g, 'Instrução Técnica (ITT)')
-            .replace(/{{empresa}}/g, itt.titulo)
-            .replace(/{{setor}}/g, itt.setor.nome)
+            .replace(/{{empresa}}/g, escapeHtml(itt.titulo))
+            .replace(/{{setor}}/g, escapeHtml(itt.setor.nome))
             .replace(/{{dias}}/g, diasAbs)
             .replace(/{{prazo_texto}}/g, prazoTexto)
             .replace(/{{data_vencimento}}/g, dataFormatada)
@@ -365,8 +375,8 @@ async function checkDocumentosAndAlert() {
           html = html
             .replace(/vencer[áa] em {{dias}} dias/gi, prazoTexto)
             .replace(/{{tipo}}/g, 'Documento/CND')
-            .replace(/{{empresa}}/g, doc.titulo)
-            .replace(/{{setor}}/g, doc.setor.nome)
+            .replace(/{{empresa}}/g, escapeHtml(doc.titulo))
+            .replace(/{{setor}}/g, escapeHtml(doc.setor.nome))
             .replace(/{{dias}}/g, diasAbs)
             .replace(/{{prazo_texto}}/g, prazoTexto)
             .replace(/{{data_vencimento}}/g, dataFormatada)
@@ -435,15 +445,125 @@ async function checkEsclarecimentosAndAlert() {
   }
 }
 
+async function checkRevisoesContratuaisAndAlert() {
+  try {
+    const processos = await prisma.revisaoContratual.findMany({
+      where: {
+        status: { in: ['EM_ANALISE_SETORIAL', 'AGUARDANDO_AJUSTES'] },
+        prazo_limite: { not: null }
+      },
+      include: { etapas: true }
+    });
+
+    if (processos.length === 0) return;
+
+    const today = new Date();
+    today.setHours(0, 0, 0, 0);
+    const nowMs = Date.now();
+    const minIntervalMs = 23 * 60 * 60 * 1000;
+
+    for (const rev of processos) {
+      const diffDays = Math.ceil((new Date(rev.prazo_limite).getTime() - today.getTime()) / (1000 * 60 * 60 * 24));
+      if (diffDays > 2) continue; // Cobra a partir de 2 dias antes do prazo limite e diariamente se vencido
+
+      if (rev.ultimo_envio_cobranca_em && (nowMs - new Date(rev.ultimo_envio_cobranca_em).getTime()) <= minIntervalMs) {
+        continue;
+      }
+
+      const pendentes = rev.etapas.filter(e => e.codigo_etapa !== 'JURIDICO' && e.setorId && e.status_parecer === 'PENDENTE');
+      const escalarAdmin = diffDays < -3; // Escalonamento automático após 3 dias de atraso
+      let enviados = 0;
+      for (const etapa of pendentes) {
+        console.log(`[AlertJob] Cobrando parecer pendente da revisão ${rev.numero_processo} (${etapa.codigo_etapa})${escalarAdmin ? ' [ESCALONADO]' : ''}`);
+        const r = await enviarEmailCobrancaPrazoRevisao(rev, etapa, null, escalarAdmin);
+        if (r.success) enviados += 1;
+      }
+
+      if (enviados > 0) {
+        await prisma.revisaoContratual.update({
+          where: { id: rev.id },
+          data: {
+            total_cobrancas_enviadas: { increment: enviados },
+            ultimo_envio_cobranca_em: new Date()
+          }
+        });
+      }
+    }
+  } catch (err) {
+    console.error('[AlertJob] Erro ao executar cobrança de revisões contratuais:', err);
+  }
+}
+
+async function checkReajustesAndAlert() {
+  try {
+    const sectorMap = await ensureInitialEmailsSnapshot();
+    const today = new Date();
+    today.setHours(0, 0, 0, 0);
+
+    const contracts = await prisma.contrato.findMany({
+      where: {
+        status: { in: ['VIGENTE', 'A_VENCER', 'EM_ESCLARECIMENTO'] },
+        data_proximo_reajuste: { not: null }
+      },
+      select: {
+        id: true,
+        empresa: true,
+        setorId: true,
+        valor: true,
+        indice_reajuste: true,
+        data_proximo_reajuste: true,
+        emails_cobranca: true,
+        setor: { select: { id: true, nome: true } }
+      }
+    });
+
+    for (const c of contracts) {
+      const diffDays = Math.ceil((new Date(c.data_proximo_reajuste).getTime() - today.getTime()) / (1000 * 60 * 60 * 24));
+      // Dispara exatamente aos 30, 15, 7 e 0 dias antes do reajuste previsto
+      if (![30, 15, 7, 0].includes(diffDays)) continue;
+
+      const effectiveEmails = resolveEmailsCobranca(c, sectorMap);
+      const uniqueEmails = [...new Set((effectiveEmails || '').split(',').map(e => e.trim()).filter(Boolean))].join(',');
+      if (!uniqueEmails) continue;
+
+      const dataFmt = new Date(c.data_proximo_reajuste).toLocaleDateString('pt-BR', { timeZone: 'UTC' });
+      const indice = c.indice_reajuste || 'Índice Contratual';
+      const subject = `Alerta de Reajuste Contratual (${indice}): ${c.empresa}`;
+      const html = `
+        <div style="font-family: Arial, sans-serif; color: #1e293b;">
+          <h3 style="color: #0284c7;">Aviso de Reajuste Programado</h3>
+          <p>O contrato com a empresa <b>${escapeHtml(c.empresa)}</b> (Setor: ${escapeHtml(c.setor?.nome || '-')}) possui reajuste previsto para <b>${dataFmt}</b> (${diffDays === 0 ? 'hoje' : `em ${diffDays} dia(s)`}).</p>
+          <p><b>Índice configurado:</b> ${escapeHtml(indice)}</p>
+          ${c.valor ? `<p><b>Valor atual:</b> R$ ${Number(c.valor).toLocaleString('pt-BR', { minimumFractionDigits: 2 })}</p>` : ''}
+          <p>Providencie o cálculo e a negociação do reajuste contratual com antecedência.</p>
+        </div>
+      `;
+
+      const { success, error } = await sendEmail(uniqueEmails, subject, html);
+      await prisma.historicoAlerta.create({
+        data: {
+          contratoId: c.id,
+          destinatarios: uniqueEmails,
+          status_envio: success ? 'SUCESSO_REAJUSTE' : 'ERRO_REAJUSTE',
+          erro: error
+        }
+      });
+    }
+  } catch (err) {
+    console.error('[AlertJob] Erro ao verificar reajustes contratuais:', err);
+  }
+}
+
 async function initJobs() {
   try {
     await ensureInitialEmailsSnapshot();
     const config = await prisma.configuracao.findUnique({ where: { chave: 'ALERT_CRON_TIME' } });
     const timeString = config?.valor || '06:00';
     await scheduleAlertJob(timeString);
+    await scheduleAutoBackupJob();
   } catch (err) {
     console.error('Failed to init alert job:', err);
   }
 }
 
-module.exports = { checkContractsAndAlert, checkIttsAndAlert, checkDocumentosAndAlert, checkEsclarecimentosAndAlert, scheduleAlertJob, initJobs };
+module.exports = { checkContractsAndAlert, checkReajustesAndAlert, checkIttsAndAlert, checkDocumentosAndAlert, checkEsclarecimentosAndAlert, checkRevisoesContratuaisAndAlert, scheduleAlertJob, initJobs };

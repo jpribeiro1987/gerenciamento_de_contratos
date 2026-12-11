@@ -1,13 +1,15 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useState, useMemo } from 'react';
 import axios from 'axios';
-import { AlertCircle, CheckCircle, Clock, ChevronUp, ChevronDown, MessageSquareWarning } from 'lucide-react';
-import { PieChart, Pie, Cell, BarChart, Bar, XAxis, YAxis, Tooltip, ResponsiveContainer } from 'recharts';
+import { AlertCircle, CheckCircle, Clock, ChevronUp, ChevronDown, MessageSquareWarning, TrendingUp, Filter } from 'lucide-react';
+import { PieChart, Pie, Cell, BarChart, Bar, XAxis, YAxis, Tooltip, ResponsiveContainer, CartesianGrid } from 'recharts';
 import ModalObservacao from '../components/ModalObservacao';
 
 const Dashboard = ({ userRole, userSector }) => {
   const [contracts, setContracts] = useState([]);
   const [itts, setItts] = useState([]);
   const [documentos, setDocumentos] = useState([]);
+  const [setores, setSetores] = useState([]);
+  const [selectedSetorId, setSelectedSetorId] = useState('TODOS');
   
   const [metrics, setMetrics] = useState({ total: 0, vencendo: 0, vencidos: 0, valorTotal: 0 });
   const [ittMetrics, setIttMetrics] = useState({ total: 0, vencendo: 0, vencidos: 0 });
@@ -119,11 +121,20 @@ const Dashboard = ({ userRole, userSector }) => {
   };
 
   useEffect(() => {
+    if (userRole === 'ADMIN' || userRole === 'LEITURA') {
+      axios.get('/api/setores').then(res => setSetores(res.data || [])).catch(() => {});
+    }
+  }, [userRole]);
+
+  useEffect(() => {
     const fetchData = async () => {
       try {
-        const urlContratos = (userRole === 'ADMIN' || userRole === 'LEITURA') ? '/api/contratos' : `/api/contratos?setorId=${userSector}`;
-        const urlItts = (userRole === 'ADMIN' || userRole === 'LEITURA') ? '/api/itts' : `/api/itts?setorId=${userSector}`;
-        const urlDocs = (userRole === 'ADMIN' || userRole === 'LEITURA') ? '/api/documentos' : `/api/documentos?setorId=${userSector}`;
+        const setorQuery = (userRole === 'ADMIN' || userRole === 'LEITURA')
+          ? (selectedSetorId !== 'TODOS' ? `?setorId=${selectedSetorId}` : '')
+          : `?setorId=${userSector}`;
+        const urlContratos = `/api/contratos${setorQuery}`;
+        const urlItts = `/api/itts${setorQuery}`;
+        const urlDocs = `/api/documentos${setorQuery}`;
         
         const [resContratos, resItts, resDocs] = await Promise.all([
           axios.get(urlContratos),
@@ -176,7 +187,7 @@ const Dashboard = ({ userRole, userSector }) => {
     const onUpdated = () => fetchData();
     window.addEventListener('esclarecimentos-updated', onUpdated);
     return () => window.removeEventListener('esclarecimentos-updated', onUpdated);
-  }, [userRole, userSector]);
+  }, [userRole, userSector, selectedSetorId]);
 
   const formatCurrency = (val) => {
     return new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'BRL' }).format(val);
@@ -235,16 +246,79 @@ const Dashboard = ({ userRole, userSector }) => {
   const ittsAVencer = itts.filter(i => i.status === 'A_VENCER' || i.status === 'VENCIDO');
   const docsAVencer = documentos.filter(d => d.status === 'A_VENCER' || d.status === 'VENCIDO');
 
+  // Projeção Financeira dos próximos 12 meses (contratos ativos com valor recorrente)
+  const projection12m = useMemo(() => {
+    const months = [];
+    const base = new Date();
+    base.setDate(1);
+    base.setHours(0, 0, 0, 0);
+
+    for (let i = 0; i < 12; i++) {
+      const mStart = new Date(base.getFullYear(), base.getMonth() + i, 1);
+      const mEnd = new Date(base.getFullYear(), base.getMonth() + i + 1, 0);
+      const label = mStart.toLocaleDateString('pt-BR', { month: 'short', year: '2-digit' }).replace('.', '');
+
+      let estimado = 0;
+      let vencendoNoMes = 0;
+      for (const c of contracts) {
+        if (['ENCERRADO', 'CANCELADO'].includes(c.status)) continue;
+        const fim = c.data_vigencia_fim ? new Date(c.data_vigencia_fim) : null;
+        if (fim && fim >= mStart && fim <= mEnd) vencendoNoMes += 1;
+        if (!c.valor || c.valor <= 0) continue;
+        // Considera ativo no mês se não tem fim, ou fim >= mStart, ou renovação automática
+        if (fim && fim < mStart && !c.renovacao_automatica) continue;
+
+        const u = (c.unidade_medida || 'Valor Mensal').toLowerCase();
+        if (u.includes('mensal')) estimado += Number(c.valor);
+        else if (u.includes('semestral')) estimado += Number(c.valor) / 6;
+        else if (u.includes('anual')) estimado += Number(c.valor) / 12;
+      }
+
+      months.push({
+        mes: label,
+        Valor: Math.round(estimado * 100) / 100,
+        vencendoNoMes
+      });
+    }
+    return months;
+  }, [contracts]);
+
+  const proximosReajustes = useMemo(() => {
+    const today = new Date();
+    today.setHours(0, 0, 0, 0);
+    return contracts
+      .filter(c => c.data_proximo_reajuste && !['ENCERRADO', 'CANCELADO'].includes(c.status))
+      .map(c => {
+        const diffDays = Math.ceil((new Date(c.data_proximo_reajuste).getTime() - today.getTime()) / (1000 * 60 * 60 * 24));
+        return { ...c, diffDays };
+      })
+      .sort((a, b) => a.diffDays - b.diffDays)
+      .slice(0, 6);
+  }, [contracts]);
+
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: '32px' }}>
-      <header className="flex-between">
+      <header className="flex-between" style={{ flexWrap: 'wrap', gap: '12px' }}>
         <div>
           <h1 style={{ fontSize: '1.8rem', fontWeight: 600 }}>Visão Geral</h1>
           <p style={{ color: 'var(--text-muted)', marginTop: '8px' }}>
             {userRole === 'ADMIN' || userRole === 'LEITURA' ? 'Todos os setores, contratos e ITTs da organização.' : 'Contratos e ITTs do seu setor.'}
           </p>
         </div>
-        <div style={{ display: 'flex', gap: '16px', alignItems: 'center' }}>
+        <div style={{ display: 'flex', gap: '12px', alignItems: 'center', flexWrap: 'wrap' }}>
+          {(userRole === 'ADMIN' || userRole === 'LEITURA') && setores.length > 0 && (
+            <div style={{ display: 'flex', alignItems: 'center', gap: '8px', background: 'var(--panel-bg)', border: '1px solid var(--panel-border)', padding: '6px 12px', borderRadius: '8px' }}>
+              <Filter size={15} color="var(--text-muted)" />
+              <select
+                value={selectedSetorId}
+                onChange={(e) => setSelectedSetorId(e.target.value)}
+                style={{ background: 'transparent', border: 'none', color: 'var(--text-main)', fontSize: '0.88rem', fontWeight: 600, outline: 'none', cursor: 'pointer' }}
+              >
+                <option value="TODOS">Todos os Setores</option>
+                {setores.map(s => <option key={s.id} value={s.id}>{s.nome}</option>)}
+              </select>
+            </div>
+          )}
           <div style={{ width: '40px', height: '40px', borderRadius: '50%', background: 'var(--primary)', display: 'flex', alignItems: 'center', justifyContent: 'center', fontWeight: 'bold', color: '#fff' }}>
             {userRole === 'ADMIN' ? 'AD' : userRole === 'LEITURA' ? 'LT' : 'GS'}
           </div>
@@ -277,6 +351,75 @@ const Dashboard = ({ userRole, userSector }) => {
       </section>
 
       {/* METRICS ROW 2: ITTs */}
+      <section className="grid-2-col" style={{ gap: '20px' }}>
+        <div className="glass-card" style={{ padding: '20px' }}>
+          <h3 style={{ margin: '0 0 6px', fontSize: '1.05rem', display: 'flex', alignItems: 'center', gap: '8px' }}>
+            <TrendingUp size={18} color="var(--primary)" /> Projeção Financeira Recorrente (12 Meses)
+          </h3>
+          <p style={{ margin: '0 0 14px', fontSize: '0.8rem', color: 'var(--text-muted)' }}>
+            Estimativa mensal de desembolso (Mensal, Semestral/6, Anual/12) considerando vigência e renovações automáticas.
+          </p>
+          <div style={{ width: '100%', height: 220 }}>
+            <ResponsiveContainer width="100%" height="100%">
+              <BarChart data={projection12m} margin={{ top: 8, right: 12, left: 4, bottom: 4 }}>
+                <CartesianGrid strokeDasharray="3 3" stroke="rgba(148,163,184,0.2)" />
+                <XAxis dataKey="mes" tick={{ fontSize: 11, fill: 'var(--text-muted)' }} />
+                <YAxis tick={{ fontSize: 11, fill: 'var(--text-muted)' }} tickFormatter={(v) => `R$${(v / 1000).toFixed(0)}k`} />
+                <Tooltip
+                  formatter={(value) => [formatCurrency(value), 'Estimativa Mensal']}
+                  contentStyle={{ background: 'var(--bg-color)', border: '1px solid var(--panel-border)', borderRadius: '8px' }}
+                />
+                <Bar dataKey="Valor" fill="#2563eb" radius={[6, 6, 0, 0]} />
+              </BarChart>
+            </ResponsiveContainer>
+          </div>
+        </div>
+
+        <div className="glass-card" style={{ padding: '20px', display: 'flex', flexDirection: 'column', gap: '10px' }}>
+          <h3 style={{ margin: 0, fontSize: '1.05rem', display: 'flex', alignItems: 'center', gap: '8px' }}>
+            <Clock size={18} color="#0891b2" /> Próximos Reajustes Programados
+          </h3>
+          {proximosReajustes.length === 0 ? (
+            <div style={{ color: 'var(--text-muted)', fontSize: '0.88rem', padding: '16px 0' }}>
+              Nenhum contrato com data de próximo reajuste cadastrada. Informe o índice (IPCA, IGP-M, etc.) e a data ao editar um contrato para receber alertas automáticos.
+            </div>
+          ) : (
+            <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
+              {proximosReajustes.map(c => (
+                <div
+                  key={c.id}
+                  style={{
+                    display: 'flex',
+                    justifyContent: 'space-between',
+                    alignItems: 'center',
+                    padding: '9px 12px',
+                    borderRadius: '8px',
+                    background: 'rgba(0,0,0,0.05)',
+                    border: '1px solid var(--panel-border)',
+                    gap: '10px'
+                  }}
+                >
+                  <div>
+                    <div style={{ fontWeight: 600, fontSize: '0.9rem' }}>{c.empresa}</div>
+                    <div style={{ fontSize: '0.78rem', color: 'var(--text-muted)' }}>
+                      {c.setor?.nome || '-'} • Índice: <b>{c.indice_reajuste || 'Contratual'}</b>
+                    </div>
+                  </div>
+                  <div style={{ textAlign: 'right', whiteSpace: 'nowrap' }}>
+                    <div style={{ fontWeight: 700, fontSize: '0.86rem', color: c.diffDays <= 30 ? '#d97706' : '#0891b2' }}>
+                      {new Date(c.data_proximo_reajuste).toLocaleDateString('pt-BR', { timeZone: 'UTC' })}
+                    </div>
+                    <div style={{ fontSize: '0.74rem', color: 'var(--text-muted)' }}>
+                      {c.diffDays < 0 ? `há ${Math.abs(c.diffDays)}d` : c.diffDays === 0 ? 'Hoje' : `em ${c.diffDays}d`}
+                    </div>
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      </section>
+
       <section>
         <h3 style={{ marginBottom: '16px', fontSize: '1.2rem' }}>Métricas de ITTs</h3>
         <div className="metrics-grid" style={{ gridTemplateColumns: 'repeat(3, 1fr)' }}>

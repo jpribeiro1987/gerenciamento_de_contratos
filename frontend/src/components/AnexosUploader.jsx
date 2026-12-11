@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Upload, X, FileText, Image as ImageIcon, Download, ExternalLink, Clipboard, ZoomIn } from 'lucide-react';
+import { withAuthToken } from '../utils/authUrl';
 
 const MAX_FILES = 10;
 const MAX_SIZE_BYTES = 15 * 1024 * 1024; // 15MB
@@ -242,8 +243,8 @@ export const AnexosGallery = ({ anexos = [], emptyText = 'Nenhum anexo enviado.'
         {anexos.map((anexo, idx) => {
           const isImg = isImageFile(anexo.mimeType, anexo.originalName || anexo.filename);
           const label = anexo.originalName || anexo.filename || `Anexo ${idx + 1}`;
-          const openUrl = `${anexo.url}?name=${encodeURIComponent(label)}`;
-          const downloadUrl = `${anexo.url}?download=1&name=${encodeURIComponent(label)}`;
+          const openUrl = withAuthToken(`${anexo.url}?name=${encodeURIComponent(label)}`);
+          const downloadUrl = withAuthToken(`${anexo.url}?download=1&name=${encodeURIComponent(label)}`);
 
           return (
             <div

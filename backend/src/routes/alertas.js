@@ -2,6 +2,9 @@ const express = require('express');
 
 const router = express.Router();
 const prisma = require('../prisma');
+const { authenticateToken, requireRoles } = require('../middleware/auth');
+
+router.use(authenticateToken, requireRoles('ADMIN'));
 
 // Obter todos os alertas unificados
 router.get('/', async (req, res) => {

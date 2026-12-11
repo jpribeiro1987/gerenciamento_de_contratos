@@ -2,6 +2,7 @@ import React, { useState, useEffect } from 'react';
 import axios from 'axios';
 import { Edit, Trash2, Plus, Users, Building } from 'lucide-react';
 import ModalEditarSetor from '../components/ModalEditarSetor';
+import { notify, confirmAction } from '../utils/notify';
 
 const SetoresUsuarios = () => {
   const [activeTab, setActiveTab] = useState('setores');
@@ -16,7 +17,7 @@ const SetoresUsuarios = () => {
   const [showUserForm, setShowUserForm] = useState(false);
   const [editingUser, setEditingUser] = useState(null);
   const [userFormData, setUserFormData] = useState({
-    nome: '', email: '', perfil: 'GESTOR', setoresIds: [], senha: ''
+    nome: '', email: '', perfil: 'GESTOR', setoresIds: [], senha: '', precisa_trocar_senha: true
   });
 
   useEffect(() => {
@@ -45,8 +46,9 @@ const SetoresUsuarios = () => {
     try {
       await axios.post('/api/setores', setorFormData);
       setSetorFormData({ nome: '' });
+      notify.success('Setor criado com sucesso!');
       fetchSetores();
-    } catch (err) { alert('Erro ao criar setor'); }
+    } catch (err) { notify.error('Erro ao criar setor.'); }
   };
 
   const handleEditSetor = (s) => {
@@ -58,11 +60,13 @@ const SetoresUsuarios = () => {
   };
 
   const handleDeleteSetor = async (id) => {
-    if (window.confirm('Excluir setor?')) {
+    const ok = await confirmAction({ title: 'Excluir setor', message: 'Tem certeza que deseja excluir este setor?', confirmText: 'Excluir', danger: true });
+    if (ok) {
       try {
         await axios.delete(`/api/setores/${id}`);
+        notify.success('Setor excluído.');
         fetchSetores();
-      } catch (err) { alert('Erro ao excluir. O setor pode ter contratos vinculados.'); }
+      } catch (err) { notify.error(err.response?.data?.error || 'Erro ao excluir. O setor pode ter contratos vinculados.'); }
     }
   };
 
@@ -81,17 +85,25 @@ const SetoresUsuarios = () => {
 
   const handleSaveUser = async (e) => {
     e.preventDefault();
+    if (!editingUser && (!userFormData.senha || userFormData.senha.length < 6)) {
+      notify.warning('Informe uma senha com pelo menos 6 caracteres para o novo usuário.');
+      return;
+    }
     try {
       if (editingUser) {
         await axios.put(`/api/usuarios/${editingUser.id}`, userFormData);
+        notify.success('Usuário atualizado com sucesso!');
       } else {
         await axios.post('/api/usuarios', userFormData);
+        notify.success('Usuário criado com sucesso!');
       }
       setShowUserForm(false);
       setEditingUser(null);
-      setUserFormData({ nome: '', email: '', perfil: 'GESTOR', setoresIds: [], senha: '' });
+      setUserFormData({ nome: '', email: '', perfil: 'GESTOR', setoresIds: [], senha: '', precisa_trocar_senha: true });
       fetchUsuarios();
-    } catch (err) { alert('Erro ao salvar usuário.'); }
+    } catch (err) {
+      notify.error(err.response?.data?.error || 'Erro ao salvar usuário.');
+    }
   };
 
   const handleEditUser = (user) => {
@@ -101,17 +113,20 @@ const SetoresUsuarios = () => {
       email: user.email,
       perfil: user.perfil,
       setoresIds: user.setores.map(s => s.id),
-      senha: ''
+      senha: '',
+      precisa_trocar_senha: Boolean(user.precisa_trocar_senha)
     });
     setShowUserForm(true);
   };
 
   const handleDeleteUser = async (id) => {
-    if (window.confirm('Excluir usuário?')) {
+    const ok = await confirmAction({ title: 'Excluir usuário', message: 'Tem certeza que deseja excluir este usuário?', confirmText: 'Excluir', danger: true });
+    if (ok) {
       try {
         await axios.delete(`/api/usuarios/${id}`);
+        notify.success('Usuário excluído.');
         fetchUsuarios();
-      } catch (err) { alert('Erro ao excluir usuário.'); }
+      } catch (err) { notify.error(err.response?.data?.error || 'Erro ao excluir usuário.'); }
     }
   };
 
@@ -187,7 +202,7 @@ const SetoresUsuarios = () => {
             <div style={{ display: 'flex', justifyContent: 'flex-end' }}>
               <button onClick={() => {
                 setEditingUser(null);
-                setUserFormData({ nome: '', email: '', perfil: 'GESTOR', setoresIds: [], senha: '' });
+                setUserFormData({ nome: '', email: '', perfil: 'GESTOR', setoresIds: [], senha: '', precisa_trocar_senha: true });
                 setShowUserForm(true);
               }} style={btnStyle}>
                 <Plus size={18} /> Novo Usuário
@@ -211,6 +226,15 @@ const SetoresUsuarios = () => {
                   style={inputStyle} 
                   required={!editingUser} 
                 />
+                <label style={{ display: 'flex', alignItems: 'center', gap: '8px', fontSize: '0.88rem', color: 'var(--text-main)', cursor: 'pointer' }}>
+                  <input
+                    type="checkbox"
+                    checked={Boolean(userFormData.precisa_trocar_senha)}
+                    onChange={(e) => setUserFormData(prev => ({ ...prev, precisa_trocar_senha: e.target.checked }))}
+                    style={{ width: '16px', height: '16px' }}
+                  />
+                  Exigir troca de senha no próximo login
+                </label>
               </div>
               
               <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>

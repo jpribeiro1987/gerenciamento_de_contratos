@@ -3,6 +3,7 @@ import axios from 'axios';
 import { X, Save, FileText, Plus, Trash2, Edit } from 'lucide-react';
 import SeletorEmailsCobranca from './SeletorEmailsCobranca';
 import ModalAbrirEsclarecimento from './ModalAbrirEsclarecimento';
+import { withAuthToken } from '../utils/authUrl';
 
 const ModalEditarDocumento = ({ documento, onClose, onSave }) => {
   const [setores, setSetores] = useState([]);
@@ -173,7 +174,7 @@ const ModalEditarDocumento = ({ documento, onClose, onSave }) => {
               {documento.anexos && (
                 <div style={{ display: 'flex', alignItems: 'center', gap: '12px', marginTop: '4px' }}>
                   <a 
-                    href={`/api/documentos/${documento.id}/anexo`} 
+                    href={withAuthToken(`/api/documentos/${documento.id}/anexo`)} 
                     target="_blank" 
                     rel="noopener noreferrer"
                     style={{ display: 'flex', alignItems: 'center', gap: '4px', fontSize: '0.85rem', color: 'var(--primary)', textDecoration: 'none' }}
@@ -307,7 +308,7 @@ const ModalEditarDocumento = ({ documento, onClose, onSave }) => {
                     {r.anexos && (
                       <div style={{ marginTop: '12px', display: 'flex', alignItems: 'center', gap: '12px' }}>
                         <a 
-                          href={`/api/documentos/renovacoes/${r.id}/anexo`}
+                          href={withAuthToken(`/api/documentos/renovacoes/${r.id}/anexo`)}
                           target="_blank" 
                           rel="noopener noreferrer"
                           style={{ display: 'inline-flex', alignItems: 'center', gap: '4px', fontSize: '0.85rem', color: 'var(--primary)', textDecoration: 'none', background: 'rgba(59, 130, 246, 0.1)', padding: '4px 8px', borderRadius: '4px' }}

@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import axios from 'axios';
 import { X, CheckCircle2, XCircle, Clock, Mail, RotateCcw, FileText, AlertTriangle } from 'lucide-react';
 import AnexosUploader, { AnexosGallery } from './AnexosUploader';
+import { notify, confirmAction } from '../utils/notify';
 
 const ModalAvaliarEsclarecimento = ({ esclarecimentoId, initialData = null, onClose, onSuccess }) => {
   const [data, setData] = useState(initialData);
@@ -48,7 +49,13 @@ const ModalAvaliarEsclarecimento = ({ esclarecimentoId, initialData = null, onCl
       ? 'Confirmar APROVAÇÃO deste esclarecimento?\n\n• O status anterior do item será restaurado imediatamente.\n• O Gestor será avisado por e-mail e no sistema que o esclarecimento foi aprovado.'
       : 'Confirmar REPROVAÇÃO deste esclarecimento?\n\n• O item voltará imediatamente para pendência ativa no pop-up do Gestor.\n• A nova descrição detalhada e os anexos serão enviados ao Gestor.\n• As cobranças diárias por e-mail serão retomadas.';
 
-    if (!window.confirm(confirmMsg)) return;
+    const ok = await confirmAction({
+      title: modo === 'aprovar' ? 'Aprovar Esclarecimento' : 'Reprovar Esclarecimento',
+      message: confirmMsg,
+      confirmText: modo === 'aprovar' ? 'Aprovar e Encerrar' : 'Reprovar e Devolver',
+      danger: modo !== 'aprovar'
+    });
+    if (!ok) return;
 
     setSubmitting(true);
     try {
@@ -70,16 +77,18 @@ const ModalAvaliarEsclarecimento = ({ esclarecimentoId, initialData = null, onCl
       window.dispatchEvent(new Event('esclarecimentos-updated'));
 
       if (modo === 'aprovar') {
-        alert(
+        notify.success(
           res.data.emailAviso
-            ? `Esclarecimento APROVADO e encerrado!\n\nAviso de e-mail: ${res.data.emailAviso}`
-            : 'Esclarecimento APROVADO com sucesso! O Gestor foi notificado e o status anterior do item foi restaurado.'
+            ? `Esclarecimento APROVADO e encerrado! Aviso de e-mail: ${res.data.emailAviso}`
+            : 'Esclarecimento APROVADO com sucesso! O Gestor foi notificado e o status anterior do item foi restaurado.',
+          6000
         );
       } else {
-        alert(
+        notify.warning(
           res.data.emailAviso
-            ? `Esclarecimento REPROVADO e devolvido como pendência (Rodada ${res.data.novaRodada}).\n\nAviso de e-mail: ${res.data.emailAviso}`
-            : `Esclarecimento REPROVADO e devolvido como pendência (Rodada ${res.data.novaRodada})! O Gestor recebeu o e-mail com a nova descrição.`
+            ? `Esclarecimento REPROVADO e devolvido (Rodada ${res.data.novaRodada}). Aviso de e-mail: ${res.data.emailAviso}`
+            : `Esclarecimento REPROVADO e devolvido como pendência (Rodada ${res.data.novaRodada})! O Gestor foi notificado.`,
+          6000
         );
       }
 

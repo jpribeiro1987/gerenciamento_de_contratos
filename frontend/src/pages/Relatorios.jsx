@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import axios from 'axios';
-import { Printer, Filter } from 'lucide-react';
+import { Printer, Filter, FileSpreadsheet } from 'lucide-react';
+import { notify, downloadAuthBlob } from '../utils/notify';
 
 const Relatorios = ({ userRole, userSector }) => {
   const [contratos, setContratos] = useState([]);
@@ -68,6 +69,19 @@ const Relatorios = ({ userRole, userSector }) => {
 
   const handlePrint = () => {
     window.print();
+  };
+
+  const handleExportExcel = async () => {
+    try {
+      const mod = filtroTipo === 'CONTRATOS' ? 'contratos' : (filtroTipo === 'ITTS' ? 'itts' : 'documentos');
+      const params = new URLSearchParams();
+      if (filtroSetor) params.set('setorId', filtroSetor);
+      if (filtroStatus) params.set('status', filtroStatus);
+      await downloadAuthBlob(`/api/export/${mod}?${params.toString()}`, `relatorio_${mod}_${new Date().toISOString().slice(0, 10)}.xlsx`);
+      notify.success('Planilha Excel exportada com sucesso!');
+    } catch (err) {
+      notify.error(err.response?.data?.error || 'Erro ao exportar Excel.');
+    }
   };
 
   // Filtragem local baseada no Tipo
@@ -206,7 +220,18 @@ const Relatorios = ({ userRole, userSector }) => {
           </div>
         </div>
 
-        <div style={{ display: 'flex', justifyContent: 'flex-end', marginTop: '16px' }}>
+        <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '12px', marginTop: '16px', flexWrap: 'wrap' }}>
+          <button
+            type="button"
+            onClick={handleExportExcel}
+            style={{
+              background: '#10b981', color: '#fff', border: 'none',
+              padding: '12px 20px', borderRadius: '8px', fontWeight: 600,
+              cursor: 'pointer', display: 'flex', alignItems: 'center', gap: '8px'
+            }}
+          >
+            <FileSpreadsheet size={20} /> Exportar Excel (.xlsx)
+          </button>
           <button 
             onClick={handlePrint}
             style={{

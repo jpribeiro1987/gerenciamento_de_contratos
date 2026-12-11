@@ -4,17 +4,22 @@ services:
       context: ./backend
     container_name: contratos-backend
     restart: unless-stopped
-    ports:
-      - "3000:3000"
+    # Porta 3000 exposta apenas na rede interna Docker (acessada via proxy Nginx /api/)
+    expose:
+      - "3000"
     environment:
       - DATABASE_URL=file:./dev.db?socket_timeout=60&connection_limit=1
-      - JWT_SECRET=chave_segura_producao
+      - JWT_SECRET=${JWT_SECRET}
+      - CORS_ORIGIN=${CORS_ORIGIN:-}
+      - APP_BASE_URL=${APP_BASE_URL:-}
       - TZ=America/Sao_Paulo
     volumes:
-      # Monta as pastas para persistir os anexos em PDF
+      # Monta as pastas para persistir os anexos em PDF e uploads
       - ./backend/uploads:/app/uploads
       # Monta a pasta do banco de dados (SQLite)
       - ./backend/prisma:/app/prisma
+      # Monta a pasta de backups automáticos agendados
+      - ./backend/backups:/app/backups
 
   frontend:
     build:

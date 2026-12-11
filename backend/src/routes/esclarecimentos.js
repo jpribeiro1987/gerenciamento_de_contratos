@@ -66,7 +66,8 @@ const upload = multer({
   },
   fileFilter: (req, file, cb) => {
     const ext = path.extname(file.originalname || '').toLowerCase();
-    if (ALLOWED_MIMES.has(file.mimetype) || ALLOWED_EXTENSIONS.has(ext)) {
+    const isClipboardPng = !ext && file.mimetype === 'image/png';
+    if (ALLOWED_MIMES.has(file.mimetype) && (ALLOWED_EXTENSIONS.has(ext) || isClipboardPng)) {
       cb(null, true);
     } else {
       cb(new Error(`Tipo de arquivo não permitido: ${file.originalname} (${file.mimetype})`));
@@ -215,7 +216,10 @@ function formatEsclarecimento(esc, entityInfo) {
   };
 }
 
-// Download/visualização de anexo de esclarecimento
+// Todas as rotas de esclarecimentos (incluindo anexos) exigem autenticação JWT
+router.use(authenticateToken);
+
+// Download/visualização de anexo de esclarecimento (autenticado via Header ou ?token=...)
 router.get('/anexo/:filename', (req, res) => {
   try {
     const safeName = path.basename(req.params.filename || '');
@@ -226,8 +230,11 @@ router.get('/anexo/:filename', (req, res) => {
     if (!fs.existsSync(fullPath)) {
       return res.status(404).json({ error: 'Anexo não encontrado.' });
     }
-    const download = req.query.download === '1' || req.query.download === 'true';
+    const ext = path.extname(safeName).toLowerCase();
+    const inlineSafe = new Set(['.pdf', '.png', '.jpg', '.jpeg', '.webp', '.gif']).has(ext);
+    const download = req.query.download === '1' || req.query.download === 'true' || !inlineSafe;
     const originalName = req.query.name ? path.basename(String(req.query.name)) : safeName;
+    res.setHeader('X-Content-Type-Options', 'nosniff');
     if (download) {
       return res.download(fullPath, originalName);
     }
@@ -238,9 +245,6 @@ router.get('/anexo/:filename', (req, res) => {
     return res.status(500).json({ error: 'Erro ao carregar anexo.' });
   }
 });
-
-// Demais rotas exigem autenticação JWT
-router.use(authenticateToken);
 
 // Resumo rápido por módulo para exibir badges e ações nas listagens (Contratos, ITTs, Documentos)
 router.get('/resumo-entidades', async (req, res) => {

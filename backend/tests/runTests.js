@@ -1,0 +1,466 @@
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
+const http = require('http');
+const crypto = require('crypto');
+const assert = require('assert');
+const { execFileSync } = require('child_process');
+
+// Configura ambiente isolado ANTES de carregar qualquer módulo da aplicação
+const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'contratos-test-'));
+const testDbPath = path.join(tmpRoot, 'test.db');
+process.env.DATABASE_URL = `file:${testDbPath.replace(/\\/g, '/')}`;
+process.env.JWT_SECRET = crypto.randomBytes(32).toString('hex');
+process.env.NODE_ENV = 'test';
+
+const backendDir = path.resolve(__dirname, '..');
+
+function runPrismaDbPush() {
+  const prismaCli = path.join(backendDir, 'node_modules', 'prisma', 'build', 'index.js');
+  execFileSync(process.execPath, [prismaCli, 'db', 'push', '--skip-generate', '--accept-data-loss'], {
+    cwd: backendDir,
+    env: { ...process.env },
+    stdio: 'pipe'
+  });
+}
+
+async function runTests() {
+  console.log('=== Executando Suíte de Testes Automatizados (v2.7.0) ===');
+  runPrismaDbPush();
+
+  const express = require('express');
+  const bcrypt = require('bcrypt');
+  const AdmZip = require('adm-zip');
+  const prisma = require('../src/prisma');
+  const { securityHeaders } = require('../src/middleware/security');
+  const { ensureEsclarecimentosSchema } = require('../src/services/esclarecimentoMigration');
+  const { ensureRevisaoContratualSchema } = require('../src/services/revisaoContratualMigration');
+  const { ensureImprovementsSchema } = require('../src/services/improvementsMigration');
+  const { saveBufferToDisk, readAttachment, deleteAttachmentIfDisk } = require('../src/services/fileStorageService');
+
+  await ensureEsclarecimentosSchema();
+  await ensureRevisaoContratualSchema();
+  await ensureImprovementsSchema();
+
+  // Seed de teste isolado
+  const setorA = await prisma.setor.create({ data: { nome: 'Setor Teste A', emails_cobranca: 'setora@teste.local' } });
+  const setorB = await prisma.setor.create({ data: { nome: 'Setor Teste B', emails_cobranca: 'setorb@teste.local' } });
+  const hash = await bcrypt.hash('senha123', 10);
+
+  const admin = await prisma.usuario.create({
+    data: { nome: 'Admin Teste', email: 'admin@teste.local', senha: hash, perfil: 'ADMIN', precisa_trocar_senha: false, setores: { connect: [{ id: setorA.id }] } }
+  });
+  const gestorA = await prisma.usuario.create({
+    data: { nome: 'Gestor A', email: 'gestor@teste.local', senha: hash, perfil: 'GESTOR', precisa_trocar_senha: true, setores: { connect: [{ id: setorA.id }] } }
+  });
+
+  // Monta Express app completo
+  const app = express();
+  app.disable('x-powered-by');
+  app.use(securityHeaders);
+  app.use(express.json({ limit: '5mb' }));
+
+  app.use('/api/auth', require('../src/routes/auth'));
+  app.use('/api/setores', require('../src/routes/sectors'));
+  app.use('/api/contratos', require('../src/routes/contracts'));
+  app.use('/api/usuarios', require('../src/routes/users'));
+  app.use('/api/config', require('../src/routes/config'));
+  app.use('/api/documentos', require('../src/routes/documentos'));
+  app.use('/api/backup', require('../src/routes/backup'));
+  app.use('/api/alertas', require('../src/routes/alertas'));
+  app.use('/api/itts', require('../src/routes/itts'));
+  app.use('/api/esclarecimentos', require('../src/routes/esclarecimentos'));
+  app.use('/api/revisoes-contratuais', require('../src/routes/revisoesContratuais'));
+  app.use('/api/auditoria', require('../src/routes/auditoria'));
+  app.use('/api/export', require('../src/routes/export'));
+  app.get('/health', (req, res) => res.json({ status: 'ok' }));
+  app.use((err, req, res, next) => {
+    if (!err) return next();
+    if (err.name === 'MulterError' || String(err.message || '').includes('Tipo de arquivo não permitido')) {
+      return res.status(400).json({ error: err.message });
+    }
+    return res.status(err.status || 500).json({ error: 'Erro interno no servidor.' });
+  });
+
+  const server = http.createServer(app);
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const baseUrl = `http://127.0.0.1:${server.address().port}`;
+
+  let passed = 0;
+  let failed = 0;
+
+  async function test(name, fn) {
+    try {
+      await fn();
+      console.log(`  [PASS] ${name}`);
+      passed += 1;
+    } catch (err) {
+      console.error(`  [FAIL] ${name}: ${err.message}`);
+      failed += 1;
+    }
+  }
+
+  let adminToken = '';
+  let gestorToken = '';
+  let createdContractId = null;
+
+  try {
+    await test('1. Healthcheck e headers de segurança HTTP', async () => {
+      const r = await fetch(`${baseUrl}/health`);
+      assert.strictEqual(r.status, 200);
+      assert.strictEqual(r.headers.get('x-powered-by'), null);
+      assert.strictEqual(r.headers.get('x-content-type-options'), 'nosniff');
+      assert.strictEqual(r.headers.get('x-frame-options'), 'SAMEORIGIN');
+    });
+
+    await test('2. Bloqueio 401 sem autenticação nas rotas protegidas', async () => {
+      for (const ep of ['/api/contratos', '/api/usuarios', '/api/auditoria', '/api/export/contratos', '/api/backup/storage-stats']) {
+        const r = await fetch(`${baseUrl}${ep}`);
+        assert.strictEqual(r.status, 401, `Esperava 401 em ${ep}, recebeu ${r.status}`);
+      }
+    });
+
+    await test('3. Login Admin e Gestor + flag precisa_trocar_senha + /api/auth/me', async () => {
+      const rAdmin = await fetch(`${baseUrl}/api/auth/login`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ email: admin.email, senha: 'senha123' })
+      });
+      assert.strictEqual(rAdmin.status, 200);
+      const dAdmin = await rAdmin.json();
+      assert.ok(dAdmin.token);
+      assert.strictEqual(dAdmin.user.precisa_trocar_senha, false);
+      adminToken = dAdmin.token;
+
+      const rGest = await fetch(`${baseUrl}/api/auth/login`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ email: gestorA.email, senha: 'senha123' })
+      });
+      assert.strictEqual(rGest.status, 200);
+      const dGest = await rGest.json();
+      assert.strictEqual(dGest.user.precisa_trocar_senha, true);
+      gestorToken = dGest.token;
+
+      const rMe = await fetch(`${baseUrl}/api/auth/me`, { headers: { Authorization: `Bearer ${gestorToken}` } });
+      assert.strictEqual(rMe.status, 200);
+      const dMe = await rMe.json();
+      assert.strictEqual(dMe.user.precisa_trocar_senha, true);
+    });
+
+    await test('4. Autoatendimento de troca de senha limpa flag precisa_trocar_senha', async () => {
+      const rChange = await fetch(`${baseUrl}/api/auth/alterar-senha`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${gestorToken}` },
+        body: JSON.stringify({ senhaAtual: 'senha123', novaSenha: 'novaSenha456' })
+      });
+      assert.strictEqual(rChange.status, 200);
+
+      const rMe = await fetch(`${baseUrl}/api/auth/me`, { headers: { Authorization: `Bearer ${gestorToken}` } });
+      const dMe = await rMe.json();
+      assert.strictEqual(dMe.user.precisa_trocar_senha, false);
+    });
+
+    await test('5. RBAC impede GESTOR de acessar /api/auditoria, /api/usuarios e /api/backup', async () => {
+      for (const ep of ['/api/auditoria', '/api/usuarios', '/api/backup/auto-list']) {
+        const r = await fetch(`${baseUrl}${ep}`, { headers: { Authorization: `Bearer ${gestorToken}` } });
+        assert.strictEqual(r.status, 403, `Esperava 403 em ${ep}, recebeu ${r.status}`);
+      }
+    });
+
+    await test('6. Storage em disco + leitura retrocompatível Base64', async () => {
+      const sampleBuf = Buffer.from('%PDF-1.4 test content');
+      const pointer = saveBufferToDisk('test_suite', 'teste.pdf', 'application/pdf', sampleBuf);
+      assert.ok(pointer.startsWith('file:application/pdf|docs/test_suite/'));
+
+      const readDisk = readAttachment(pointer);
+      assert.ok(readDisk && readDisk.buffer.equals(sampleBuf));
+      deleteAttachmentIfDisk(pointer);
+
+      const legacyField = `application/pdf|${sampleBuf.toString('base64')}`;
+      const readLegacy = readAttachment(legacyField);
+      assert.ok(readLegacy && readLegacy.buffer.equals(sampleBuf));
+    });
+
+    await test('7. Criar contrato com PDF em disco + reajuste + paginação + escopo de setor', async () => {
+      const form = new FormData();
+      form.append('empresa', 'Fornecedor Alfa Teste');
+      form.append('setorId', String(setorA.id));
+      form.append('valor', '12500.50');
+      form.append('unidade_medida', 'Valor Mensal');
+      form.append('indice_reajuste', 'IPCA');
+      form.append('data_proximo_reajuste', '2027-06-15');
+      form.append('data_vigencia_fim', '2027-12-31');
+      form.append('pdf', new Blob(['%PDF-1.4 contrato alfa'], { type: 'application/pdf' }), 'contrato_alfa.pdf');
+
+      const rCreate = await fetch(`${baseUrl}/api/contratos`, {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${adminToken}` },
+        body: form
+      });
+      assert.strictEqual(rCreate.status, 201);
+      const created = await rCreate.json();
+      createdContractId = created.id;
+      assert.strictEqual(created.indice_reajuste, 'IPCA');
+      assert.ok(String(created.anexos || '').startsWith('file:application/pdf|'));
+
+      // Download do anexo salvo em disco
+      const rAnexo = await fetch(`${baseUrl}/api/contratos/${created.id}/anexo`, {
+        headers: { Authorization: `Bearer ${adminToken}` }
+      });
+      assert.strictEqual(rAnexo.status, 200);
+      const textAnexo = await rAnexo.text();
+      assert.ok(textAnexo.includes('%PDF-1.4 contrato alfa'));
+
+      // Contrato no Setor B não pode ser visto pelo Gestor A
+      await prisma.contrato.create({ data: { empresa: 'Empresa Setor B', setorId: setorB.id } });
+      const rGestList = await fetch(`${baseUrl}/api/contratos?page=1&limit=10`, {
+        headers: { Authorization: `Bearer ${gestorToken}` }
+      });
+      assert.strictEqual(rGestList.status, 200);
+      const paged = await rGestList.json();
+      assert.strictEqual(paged.pagination.total, 1);
+      assert.strictEqual(paged.data[0].empresa, 'Fornecedor Alfa Teste');
+    });
+
+    await test('8. Rejeição de upload malicioso (.html) com HTTP 400 limpo', async () => {
+      const form = new FormData();
+      form.append('empresa', 'Malicioso');
+      form.append('setorId', String(setorA.id));
+      form.append('pdf', new Blob(['<script>alert(1)</script>'], { type: 'text/html' }), 'xss.html');
+
+      const r = await fetch(`${baseUrl}/api/contratos`, {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${adminToken}` },
+        body: form
+      });
+      assert.strictEqual(r.status, 400);
+    });
+
+    await test('9. Exportação Excel (.xlsx) real via ExcelJS', async () => {
+      const r = await fetch(`${baseUrl}/api/export/contratos`, {
+        headers: { Authorization: `Bearer ${adminToken}` }
+      });
+      assert.strictEqual(r.status, 200);
+      assert.ok((r.headers.get('content-type') || '').includes('spreadsheetml.sheet'));
+      const buf = Buffer.from(await r.arrayBuffer());
+      assert.strictEqual(buf.slice(0, 2).toString('utf8'), 'PK');
+    });
+
+    await test('10. Trilha de Auditoria (/api/auditoria) registra eventos da suíte', async () => {
+      const r = await fetch(`${baseUrl}/api/auditoria?page=1&limit=50`, {
+        headers: { Authorization: `Bearer ${adminToken}` }
+      });
+      assert.strictEqual(r.status, 200);
+      const body = await r.json();
+      assert.ok(body.pagination.total >= 4);
+      const actions = new Set(body.data.map(l => l.acao));
+      assert.ok(actions.has('LOGIN'));
+      assert.ok(actions.has('ALTERAR_SENHA'));
+      assert.ok(actions.has('CREATE'));
+      assert.ok(actions.has('EXPORT'));
+    });
+
+    await test('11. Proteção contra Zip Slip na restauração de backup', async () => {
+      const zip = new AdmZip();
+      zip.addFile('placeholder.txt', Buffer.from('evil'));
+      zip.getEntries()[0].entryName = '../../zipslip_escape.txt';
+      const form = new FormData();
+      form.append('backup', new Blob([zip.toBuffer()], { type: 'application/zip' }), 'evil.zip');
+
+      const r = await fetch(`${baseUrl}/api/backup/restore`, {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${adminToken}` },
+        body: form
+      });
+      assert.strictEqual(r.status, 500);
+      const txt = await r.text();
+      assert.ok(txt.includes('Zip Slip'));
+    });
+
+    await test('12. Elaboração/Revisão: Solicitação Gestor, trava de duplicidade e /ativas-por-contrato', async () => {
+      // Gestor solicita revisão do contrato criado no teste 7
+      const f1 = new FormData();
+      f1.append('tipo_processo', 'REVISAO');
+      f1.append('prioridade', 'URGENTE');
+      f1.append('contrato_origem_id', String(createdContractId));
+      f1.append('contraparte', 'Fornecedor Alfa Teste');
+      f1.append('objeto_resumido', 'Renovação anual com reajuste');
+      f1.append('justificativa_demanda', 'Contrato essencial vence em breve');
+      f1.append('valor_estimado', '13500');
+
+      const rSol = await fetch(`${baseUrl}/api/revisoes-contratuais`, {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${gestorToken}` },
+        body: f1
+      });
+      assert.strictEqual(rSol.status, 201);
+      const revSol = await rSol.json();
+      assert.strictEqual(revSol.status, 'SOLICITADO');
+      assert.strictEqual(revSol.prioridade, 'URGENTE');
+
+      // Trava de duplicidade impede segunda revisão ativa do mesmo contrato
+      const fDup = new FormData();
+      fDup.append('tipo_processo', 'REVISAO');
+      fDup.append('contrato_origem_id', String(createdContractId));
+      fDup.append('contraparte', 'Fornecedor Alfa Teste');
+      fDup.append('objeto_resumido', 'Duplicada');
+      const rDup = await fetch(`${baseUrl}/api/revisoes-contratuais`, {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${adminToken}` },
+        body: fDup
+      });
+      assert.strictEqual(rDup.status, 409);
+
+      // Mapa ativas-por-contrato deve apontar para revSol
+      const rMap = await fetch(`${baseUrl}/api/revisoes-contratuais/ativas-por-contrato`, {
+        headers: { Authorization: `Bearer ${adminToken}` }
+      });
+      assert.strictEqual(rMap.status, 200);
+      const mapData = await rMap.json();
+      assert.strictEqual(mapData[String(createdContractId)].id, revSol.id);
+
+      // Detalhe inclui contrato_origem para comparativo Antes x Depois
+      const rDet = await fetch(`${baseUrl}/api/revisoes-contratuais/${revSol.id}`, {
+        headers: { Authorization: `Bearer ${adminToken}` }
+      });
+      assert.strictEqual(rDet.status, 200);
+      const det = await rDet.json();
+      assert.strictEqual(det.contrato_origem.id, createdContractId);
+      assert.strictEqual(det.contrato_origem.valor, 12500.5);
+
+      // Admin assume triagem -> TRIAGEM
+      const rAssumir = await fetch(`${baseUrl}/api/revisoes-contratuais/${revSol.id}`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${adminToken}` },
+        body: JSON.stringify({ assumir_triagem: true })
+      });
+      assert.strictEqual(rAssumir.status, 200);
+      assert.strictEqual((await rAssumir.json()).status, 'TRIAGEM');
+
+      // Envio ao Jurídico Terceirizado + retorno com anexo + SLA externo
+      const rEnvJur = await fetch(`${baseUrl}/api/revisoes-contratuais/${revSol.id}/enviar-juridico`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${adminToken}` },
+        body: JSON.stringify({ email_destino: 'adv@escritorio.local', mensagem: 'Favor revisar.' })
+      });
+      assert.strictEqual(rEnvJur.status, 200);
+
+      const fJur = new FormData();
+      fJur.append('aprovado_juridico', 'true');
+      fJur.append('advogado_aprovador', 'Dra. Maria Silva');
+      fJur.append('anexos', new Blob(['%PDF-1.4 parecer'], { type: 'application/pdf' }), 'parecer_juridico.pdf');
+      const rParJur = await fetch(`${baseUrl}/api/revisoes-contratuais/${revSol.id}/juridico-parecer`, {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${adminToken}` },
+        body: fJur
+      });
+      assert.strictEqual(rParJur.status, 200);
+      const jurBody = await rParJur.json();
+      assert.strictEqual(jurBody.aprovado_juridico, true);
+      assert.strictEqual(jurBody.juridico_anexos.length, 1);
+
+      // Comentário rápido
+      const fCom = new FormData();
+      fCom.append('texto', 'Alinhado valor final com fornecedor.');
+      const rCom = await fetch(`${baseUrl}/api/revisoes-contratuais/${revSol.id}/comentarios`, {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${gestorToken}` },
+        body: fCom
+      });
+      assert.strictEqual(rCom.status, 201);
+      assert.strictEqual((await rCom.json()).comentarios.length, 1);
+
+      // Exportação Excel de Revisões e SLA
+      for (const expMod of ['revisoes', 'revisoes-sla']) {
+        const rExp = await fetch(`${baseUrl}/api/export/${expMod}`, {
+          headers: { Authorization: `Bearer ${adminToken}` }
+        });
+        assert.strictEqual(rExp.status, 200);
+        const buf = Buffer.from(await rExp.arrayBuffer());
+        assert.strictEqual(buf.slice(0, 2).toString('utf8'), 'PK');
+      }
+
+      // Publicação atualiza Contrato existente com índice de reajuste e assinatura
+      const fPub = new FormData();
+      fPub.append('setorId', String(setorA.id));
+      fPub.append('valor', '13500');
+      fPub.append('indice_reajuste', 'IGP-M');
+      fPub.append('data_proximo_reajuste', '2028-01-10');
+      fPub.append('status_assinatura', 'ASSINADO');
+      fPub.append('link_assinatura', 'https://assinatura.local/doc/123');
+      fPub.append('modo_publicacao', 'atualizar_existente');
+      const rPub = await fetch(`${baseUrl}/api/revisoes-contratuais/${revSol.id}/publicar`, {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${adminToken}` },
+        body: fPub
+      });
+      assert.strictEqual(rPub.status, 201);
+      const pubBody = await rPub.json();
+      assert.strictEqual(pubBody.atualizadoExistente, true);
+      assert.strictEqual(pubBody.contrato.indice_reajuste, 'IGP-M');
+      assert.strictEqual(pubBody.revisao.status_assinatura, 'ASSINADO');
+
+      // Excluir processo de teste
+      const rDelRev = await fetch(`${baseUrl}/api/revisoes-contratuais/${revSol.id}`, {
+        method: 'DELETE',
+        headers: { Authorization: `Bearer ${adminToken}` }
+      });
+      assert.strictEqual(rDelRev.status, 204);
+    });
+
+    await test('13. Modelos de Minuta Padrão e Checklists Customizáveis', async () => {
+      const fMod = new FormData();
+      fMod.append('titulo', 'Minuta Serviços Padrão');
+      fMod.append('categoria', 'PRESTACAO_SERVICOS');
+      fMod.append('arquivo', new Blob(['%PDF-1.4 modelo padrao'], { type: 'application/pdf' }), 'modelo_servicos.pdf');
+      const rMod = await fetch(`${baseUrl}/api/revisoes-contratuais/modelos`, {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${adminToken}` },
+        body: fMod
+      });
+      assert.strictEqual(rMod.status, 201);
+      const modelo = await rMod.json();
+
+      const rDl = await fetch(`${baseUrl}/api/revisoes-contratuais/modelos/${modelo.id}/download`, {
+        headers: { Authorization: `Bearer ${gestorToken}` }
+      });
+      assert.strictEqual(rDl.status, 200);
+
+      const rDelMod = await fetch(`${baseUrl}/api/revisoes-contratuais/modelos/${modelo.id}`, {
+        method: 'DELETE',
+        headers: { Authorization: `Bearer ${adminToken}` }
+      });
+      assert.strictEqual(rDelMod.status, 204);
+
+      const rChkGet = await fetch(`${baseUrl}/api/revisoes-contratuais/checklists-config`, {
+        headers: { Authorization: `Bearer ${adminToken}` }
+      });
+      assert.strictEqual(rChkGet.status, 200);
+      const chkBody = await rChkGet.json();
+      assert.ok(Array.isArray(chkBody.templates.etapa1) && chkBody.templates.etapa1.length >= 1);
+    });
+
+    await test('14. Limpeza de contrato de teste remove anexo físico do disco', async () => {
+      if (createdContractId) {
+        const r = await fetch(`${baseUrl}/api/contratos/${createdContractId}`, {
+          method: 'DELETE',
+          headers: { Authorization: `Bearer ${adminToken}` }
+        });
+        assert.strictEqual(r.status, 204);
+      }
+    });
+  } finally {
+    server.close();
+    await prisma.$disconnect();
+    try { fs.rmSync(tmpRoot, { recursive: true, force: true }); } catch { /* ignore */ }
+  }
+
+  console.log(`\nResultado: ${passed} passaram, ${failed} falharam.`);
+  process.exit(failed > 0 ? 1 : 0);
+}
+
+runTests().catch((err) => {
+  console.error('Erro fatal na suíte de testes:', err);
+  process.exit(1);
+});

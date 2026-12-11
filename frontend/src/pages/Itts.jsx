@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import axios from 'axios';
-import { Search, Edit, Trash2, AlertCircle, CheckCircle, Clock, FileText, Mail, Plus, MessageSquareWarning, History, MessageSquare, ShieldCheck } from 'lucide-react';
+import { Search, Edit, Trash2, AlertCircle, CheckCircle, Clock, FileText, Mail, Plus, MessageSquareWarning, History, MessageSquare, ShieldCheck, FileSpreadsheet } from 'lucide-react';
 import ModalEditarItt from '../components/ModalEditarItt';
 import ModalNovoItt from '../components/ModalNovoItt';
 import DocumentViewerModal from '../components/DocumentViewerModal';
@@ -8,12 +8,20 @@ import ModalAbrirEsclarecimento from '../components/ModalAbrirEsclarecimento';
 import ModalResponderEsclarecimento from '../components/ModalResponderEsclarecimento';
 import ModalHistoricoEsclarecimentos from '../components/ModalHistoricoEsclarecimentos';
 import ModalAvaliarEsclarecimento from '../components/ModalAvaliarEsclarecimento';
+import PaginationBar from '../components/PaginationBar';
+import { notify, confirmAction, downloadAuthBlob } from '../utils/notify';
 
 const Itts = ({ userRole, userSector }) => {
   const [itts, setItts] = useState([]);
   const [filteredItts, setFilteredItts] = useState([]);
+  const [setores, setSetores] = useState([]);
   const [resumoEsclarecimentos, setResumoEsclarecimentos] = useState({});
   const [search, setSearch] = useState('');
+  const [statusFilter, setStatusFilter] = useState('TODOS');
+  const [setorFilter, setSetorFilter] = useState('TODOS');
+  const [page, setPage] = useState(1);
+  const [pageSize, setPageSize] = useState(15);
+  const [exporting, setExporting] = useState(false);
   const [editingItt, setEditingItt] = useState(null);
   const [isCreating, setIsCreating] = useState(false);
   const [viewerData, setViewerData] = useState(null);
@@ -24,6 +32,9 @@ const Itts = ({ userRole, userSector }) => {
 
   useEffect(() => {
     fetchItts();
+    if (userRole === 'ADMIN' || userRole === 'LEITURA') {
+      axios.get('/api/setores').then(res => setSetores(res.data || [])).catch(() => {});
+    }
     const onUpdated = () => fetchItts();
     window.addEventListener('esclarecimentos-updated', onUpdated);
     return () => window.removeEventListener('esclarecimentos-updated', onUpdated);
@@ -48,16 +59,40 @@ const Itts = ({ userRole, userSector }) => {
   };
 
   useEffect(() => {
-    if (search.trim() === '') {
-      setFilteredItts(itts);
-    } else {
+    let list = itts;
+    if (statusFilter !== 'TODOS') list = list.filter(i => i.status === statusFilter);
+    if (setorFilter !== 'TODOS') list = list.filter(i => String(i.setorId) === String(setorFilter));
+    if (search.trim() !== '') {
       const lower = search.toLowerCase();
-      setFilteredItts(itts.filter(i => 
-        i.titulo.toLowerCase().includes(lower) || 
-        (i.setor?.nome || '').toLowerCase().includes(lower)
-      ));
+      list = list.filter(i => 
+        (i.titulo || '').toLowerCase().includes(lower) || 
+        (i.setor?.nome || '').toLowerCase().includes(lower) ||
+        (i.observacao || '').toLowerCase().includes(lower)
+      );
     }
-  }, [search, itts]);
+    setFilteredItts(list);
+    setPage(1);
+  }, [search, statusFilter, setorFilter, itts]);
+
+  const paginatedItts = pageSize === 'ALL'
+    ? filteredItts
+    : filteredItts.slice((page - 1) * pageSize, page * pageSize);
+
+  const handleExportExcel = async () => {
+    setExporting(true);
+    try {
+      const params = new URLSearchParams();
+      if (statusFilter !== 'TODOS') params.set('status', statusFilter);
+      if (setorFilter !== 'TODOS') params.set('setorId', setorFilter);
+      if (search.trim()) params.set('search', search.trim());
+      await downloadAuthBlob(`/api/export/itts?${params.toString()}`, `itts_${new Date().toISOString().slice(0, 10)}.xlsx`);
+      notify.success('Planilha Excel de ITTs exportada!');
+    } catch (err) {
+      notify.error(err.response?.data?.error || 'Erro ao exportar Excel.');
+    } finally {
+      setExporting(false);
+    }
+  };
 
   const getStatusBadge = (itt) => {
     const status = itt.status;
@@ -109,32 +144,44 @@ const Itts = ({ userRole, userSector }) => {
   };
 
   const handleDelete = async (id, titulo) => {
-    if (window.confirm(`Tem certeza que deseja excluir a ITT "${titulo}"?`)) {
+    const ok = await confirmAction({
+      title: 'Excluir ITT',
+      message: `Tem certeza que deseja excluir a ITT "${titulo}"?`,
+      confirmText: 'Excluir',
+      danger: true
+    });
+    if (ok) {
       try {
         await axios.delete(`/api/itts/${id}`);
         setItts(itts.filter(i => i.id !== id));
+        notify.success('ITT excluída com sucesso.');
       } catch (err) {
         console.error(err);
-        alert('Erro ao excluir ITT.');
+        notify.error('Erro ao excluir ITT.');
       }
     }
   };
 
   const handleSendAlert = async (id, titulo) => {
-    if (window.confirm(`Deseja enviar um e-mail de alerta manual para a ITT "${titulo}"?`)) {
+    const ok = await confirmAction({
+      title: 'Enviar Alerta Manual',
+      message: `Deseja enviar um e-mail de alerta manual para a ITT "${titulo}"?`,
+      confirmText: 'Enviar E-mail'
+    });
+    if (ok) {
       try {
         await axios.post(`/api/itts/${id}/alert-manual`);
-        alert('E-mail enviado com sucesso!');
+        notify.success('E-mail de alerta enviado com sucesso!');
       } catch (err) {
         console.error(err);
-        alert(err.response?.data?.error || 'Erro ao enviar e-mail.');
+        notify.error(err.response?.data?.error || 'Erro ao enviar e-mail.');
       }
     }
   };
 
   const handleViewPdfs = (itt) => {
     if (!itt.anexos) {
-      alert('Nenhum documento encontrado para esta ITT.');
+      notify.warning('Nenhum documento encontrado para esta ITT.');
       return;
     }
 
@@ -161,25 +208,46 @@ const Itts = ({ userRole, userSector }) => {
             Visualize, pesquise, crie ou edite as ITTs cadastradas no sistema.
           </p>
         </div>
-        {userRole === 'ADMIN' && (
-          <button 
-            onClick={() => setIsCreating(true)}
+        <div style={{ display: 'flex', gap: '10px', flexWrap: 'wrap' }}>
+          <button
+            type="button"
+            onClick={handleExportExcel}
+            disabled={exporting}
             style={{
-              background: 'var(--primary)',
+              background: '#10b981',
               color: '#fff',
               border: 'none',
-              padding: '10px 20px',
+              padding: '10px 16px',
               borderRadius: '8px',
               fontWeight: 600,
-              cursor: 'pointer',
+              cursor: exporting ? 'not-allowed' : 'pointer',
               display: 'flex',
               alignItems: 'center',
               gap: '8px'
             }}
           >
-            <Plus size={18} /> Nova ITT
+            <FileSpreadsheet size={18} /> {exporting ? 'Exportando...' : 'Exportar Excel'}
           </button>
-        )}
+          {userRole === 'ADMIN' && (
+            <button 
+              onClick={() => setIsCreating(true)}
+              style={{
+                background: 'var(--primary)',
+                color: '#fff',
+                border: 'none',
+                padding: '10px 20px',
+                borderRadius: '8px',
+                fontWeight: 600,
+                cursor: 'pointer',
+                display: 'flex',
+                alignItems: 'center',
+                gap: '8px'
+              }}
+            >
+              <Plus size={18} /> Nova ITT
+            </button>
+          )}
+        </div>
       </header>
 
       <div style={{ background: 'rgba(59, 130, 246, 0.1)', border: '1px solid rgba(59, 130, 246, 0.3)', padding: '12px 16px', borderRadius: '8px', color: 'var(--text-main)', display: 'flex', alignItems: 'flex-start', gap: '12px' }}>
@@ -189,23 +257,48 @@ const Itts = ({ userRole, userSector }) => {
         </div>
       </div>
 
-      <section className="glass-card" style={{ display: 'flex', gap: '12px', alignItems: 'center' }}>
-        <Search size={20} color="var(--text-muted)" />
-        <input 
-          type="text" 
-          placeholder="Pesquisar por título ou setor..." 
-          value={search}
-          onChange={(e) => setSearch(e.target.value)}
-          style={{
-            background: 'transparent',
-            border: 'none',
-            color: 'var(--text-main)',
-            outline: 'none',
-            flex: 1,
-            fontSize: '1rem',
-            fontFamily: 'inherit'
-          }}
-        />
+      <section className="glass-card" style={{ display: 'flex', gap: '12px', alignItems: 'center', flexWrap: 'wrap' }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flex: '1 1 240px' }}>
+          <Search size={18} color="var(--text-muted)" />
+          <input 
+            type="text" 
+            placeholder="Pesquisar por título, setor ou observação..." 
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
+            style={{
+              background: 'transparent',
+              border: 'none',
+              color: 'var(--text-main)',
+              outline: 'none',
+              flex: 1,
+              fontSize: '0.96rem',
+              fontFamily: 'inherit'
+            }}
+          />
+        </div>
+        <select
+          value={statusFilter}
+          onChange={(e) => setStatusFilter(e.target.value)}
+          style={{ padding: '8px 12px', borderRadius: '8px', border: '1px solid var(--panel-border)', background: 'var(--panel-bg)', color: 'var(--text-main)', fontSize: '0.88rem' }}
+        >
+          <option value="TODOS">Todos os Status</option>
+          <option value="VIGENTE">Vigente</option>
+          <option value="A_VENCER">A Vencer</option>
+          <option value="VENCIDO">Vencido</option>
+          <option value="EM_ESCLARECIMENTO">Em Esclarecimento</option>
+          <option value="REVISADO">Revisado</option>
+          <option value="CANCELADO">Cancelado</option>
+        </select>
+        {(userRole === 'ADMIN' || userRole === 'LEITURA') && setores.length > 0 && (
+          <select
+            value={setorFilter}
+            onChange={(e) => setSetorFilter(e.target.value)}
+            style={{ padding: '8px 12px', borderRadius: '8px', border: '1px solid var(--panel-border)', background: 'var(--panel-bg)', color: 'var(--text-main)', fontSize: '0.88rem' }}
+          >
+            <option value="TODOS">Todos os Setores</option>
+            {setores.map(s => <option key={s.id} value={s.id}>{s.nome}</option>)}
+          </select>
+        )}
       </section>
 
       <section className="glass-card table-container">
@@ -222,7 +315,7 @@ const Itts = ({ userRole, userSector }) => {
             </tr>
           </thead>
           <tbody>
-            {filteredItts.map(i => (
+            {paginatedItts.map(i => (
               <tr key={i.id}>
                 <td style={{ fontWeight: 500 }}>{i.titulo}</td>
                 <td>{i.setor?.nome}</td>
@@ -343,6 +436,13 @@ const Itts = ({ userRole, userSector }) => {
             )}
           </tbody>
         </table>
+        <PaginationBar
+          total={filteredItts.length}
+          page={page}
+          pageSize={pageSize}
+          onPageChange={setPage}
+          onPageSizeChange={setPageSize}
+        />
       </section>
 
       {editingItt && (

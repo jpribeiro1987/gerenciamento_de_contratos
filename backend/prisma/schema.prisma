@@ -21,12 +21,13 @@ model Setor {
 }
 
 model Usuario {
-  id      Int      @id @default(autoincrement())
-  nome    String
-  email   String   @unique
-  senha   String   @default("$2b$10$HRQ8qYxTuNqFuHOi1DFKUe6VxXzS/gWXKs4wMRDu/s9wYn0sbYpN2") // mudar123
-  perfil  String   @default("GESTOR") // ADMIN, GESTOR, LEITURA
-  setores Setor[]  @relation("UsuarioSetor")
+  id                   Int      @id @default(autoincrement())
+  nome                 String
+  email                String   @unique
+  senha                String   @default("$2b$10$HRQ8qYxTuNqFuHOi1DFKUe6VxXzS/gWXKs4wMRDu/s9wYn0sbYpN2") // mudar123
+  perfil               String   @default("GESTOR") // ADMIN, GESTOR, LEITURA
+  precisa_trocar_senha Boolean  @default(false)
+  setores              Setor[]  @relation("UsuarioSetor")
 }
 
 model Contrato {
@@ -41,8 +42,10 @@ model Contrato {
   valor_observacao     String?           // "R$ x/turno"
   data_contratacao     DateTime?
   data_vigencia_fim    DateTime?
-  renovacao_automatica Boolean           @default(false)
-  dias_alerta          Int               @default(30)
+  renovacao_automatica  Boolean           @default(false)
+  indice_reajuste       String?           // IPCA, IGP-M, INPC, FIXO, OUTRO
+  data_proximo_reajuste DateTime?
+  dias_alerta           Int               @default(30)
   emails_cobranca      String?
   status               String            @default("VIGENTE") // VIGENTE, A_VENCER, VENCIDO, RENOVADO, ENCERRADO, EM_ESCLARECIMENTO
   status_anterior      String?
@@ -215,4 +218,119 @@ model EsclarecimentoCobrancaLog {
 
   @@index([esclarecimentoId, enviado_em])
   @@map("esclarecimento_cobrancas_log")
+}
+
+model RevisaoContratual {
+  id                       Int                      @id @default(autoincrement())
+  tipo_processo            String                   @default("ELABORACAO") // ELABORACAO, REVISAO
+  prioridade               String                   @default("NORMAL") // NORMAL, ALTA, URGENTE
+  contrato_origem_id       Int?
+  numero_processo          String                   @unique
+  objeto_resumido          String
+  contraparte              String
+  responsavel_contratos_id Int?
+  responsavel_contratos    String
+  solicitado_por_id        Int?
+  solicitado_por_nome      String?
+  justificativa_demanda    String?
+  data_abertura            DateTime                 @default(now())
+  prazo_limite             DateTime?
+  valor_estimado           Float?
+  unidade_medida           String?
+  data_vigencia_prevista   DateTime?
+  indice_reajuste          String?
+  data_proximo_reajuste    DateTime?
+  status                   String                   @default("TRIAGEM") // SOLICITADO, TRIAGEM, EM_ANALISE_SETORIAL, AGUARDANDO_AJUSTES, CONSOLIDACAO, PUBLICADO, CANCELADO
+  setor_tecnico_id         Int?
+  setor_financeiro_id      Int?
+  setor_juridico_id        Int?
+  checklist_etapa1         String                   @default("[]")
+  checklist_etapa5         String                   @default("[]")
+  versao_minuta_atual      Int                      @default(1)
+  minutas_historico        String                   @default("[]")
+  anexos_gerais            String                   @default("[]")
+  data_assinatura          DateTime?
+  data_publicacao          DateTime?
+  link_arquivamento        String?
+  status_assinatura        String                   @default("NAO_INICIADA") // NAO_INICIADA, AGUARDANDO_CONTRAPARTE, AGUARDANDO_DIRETORIA, ASSINADO
+  link_assinatura          String?
+  aprovado_juridico        Boolean                  @default(false)
+  data_aprovacao_juridico  DateTime?
+  advogado_aprovador       String?
+  juridico_email_destino   String?
+  juridico_enviado_em      DateTime?
+  juridico_anexos          String                   @default("[]")
+  juridico_tempo_horas     Float?
+  comentarios              String                   @default("[]")
+  contrato_publicado_id    Int?
+  disparado_em             DateTime?
+  total_cobrancas_enviadas Int                      @default(0)
+  ultimo_envio_cobranca_em DateTime?
+  historico_eventos        String                   @default("[]")
+  atualizado_em            DateTime                 @updatedAt
+  etapas                   RevisaoContratualEtapa[]
+
+  @@index([status])
+  @@index([prazo_limite])
+  @@map("revisoes_contratuais")
+}
+
+model ModeloMinuta {
+  id              Int      @id @default(autoincrement())
+  titulo          String
+  categoria       String   @default("GERAL")
+  descricao       String?
+  arquivo_nome    String
+  arquivo_caminho String
+  mime_type       String?
+  tamanho         Int      @default(0)
+  criado_por      String?
+  criado_em       DateTime @default(now())
+
+  @@map("modelos_minuta")
+}
+
+model RevisaoContratualEtapa {
+  id                  Int               @id @default(autoincrement())
+  revisaoId           Int
+  revisao             RevisaoContratual @relation(fields: [revisaoId], references: [id], onDelete: Cascade)
+  codigo_etapa        String            // TECNICA, FINANCEIRO, JURIDICO
+  nome_etapa          String
+  setorId             Int?
+  setor_nome          String?
+  status_parecer      String            @default("PENDENTE") // PENDENTE, APROVADO, APROVADO_COM_RESSALVAS, REPROVADO
+  checklist_itens     String            @default("[]")
+  observacoes         String?
+  anexos              String            @default("[]")
+  responsavel_id      Int?
+  responsavel_nome    String?
+  data_disparo        DateTime?
+  data_parecer        DateTime?
+  tempo_analise_horas Float?
+  rodada              Int               @default(1)
+  total_reprovacoes   Int               @default(0)
+  historico_pareceres String            @default("[]")
+
+  @@unique([revisaoId, codigo_etapa])
+  @@index([setorId, status_parecer])
+  @@map("revisao_contratual_etapas")
+}
+
+model AuditLog {
+  id            Int      @id @default(autoincrement())
+  usuario_id    Int?
+  usuario_nome  String
+  usuario_email String?
+  acao          String   // CREATE, UPDATE, DELETE, LOGIN, LOGIN_FALHA, ALTERAR_SENHA, BACKUP, RESTORE, MIGRATE, EXPORT, STATUS
+  entidade      String   // AUTH, CONTRATO, ITT, DOCUMENTO, USUARIO, SETOR, CONFIG, BACKUP, ESCLARECIMENTO, REVISAO_CONTRATUAL
+  entidade_id   String?
+  resumo        String
+  detalhes_json String?
+  ip            String?
+  criado_em     DateTime @default(now())
+
+  @@index([entidade, entidade_id])
+  @@index([criado_em])
+  @@index([usuario_id])
+  @@map("audit_logs")
 }

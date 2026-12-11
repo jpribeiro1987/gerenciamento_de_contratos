@@ -1,15 +1,42 @@
 const express = require('express');
+const path = require('path');
 const multer = require('multer');
 const { sendEmail } = require('../services/emailService');
 const { ensureInitialEmailsSnapshot, resolveEmailsCobranca } = require('../services/cobrancaHelper');
+const { authenticateToken, requireRoles } = require('../middleware/auth');
+const { saveBufferToDisk, readAttachment, deleteAttachmentIfDisk, normalizeAttachmentPreview } = require('../services/fileStorageService');
+const { logAudit } = require('../services/auditService');
 
 const router = express.Router();
 const prisma = require('../prisma');
 
-// Configuração do Multer para armazenamento em memória (para converter em Base64)
+router.use(authenticateToken);
+
+const ALLOWED_DOC_MIMES = new Set([
+  'application/pdf',
+  'application/msword',
+  'application/vnd.openxmlformats-officedocument.wordprocessingml.document'
+]);
+const ALLOWED_DOC_EXTS = new Set(['.pdf', '.doc', '.docx']);
+
+function escapeHtml(str) {
+  return String(str || '')
+    .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;').replace(/'/g, '&#039;');
+}
+
+// Configuração do Multer com validação estrita de tipo (PDF/DOC/DOCX)
 const upload = multer({ 
   storage: multer.memoryStorage(),
-  limits: { fileSize: 20 * 1024 * 1024, fieldSize: 20 * 1024 * 1024 } // Limite de 20MB
+  limits: { fileSize: 20 * 1024 * 1024, fieldSize: 20 * 1024 * 1024 },
+  fileFilter: (req, file, cb) => {
+    const ext = path.extname(file.originalname || '').toLowerCase();
+    if (ALLOWED_DOC_MIMES.has(file.mimetype) && ALLOWED_DOC_EXTS.has(ext)) {
+      cb(null, true);
+    } else {
+      cb(new Error('Tipo de arquivo não permitido. Envie apenas PDF, DOC ou DOCX.'));
+    }
+  }
 });
 
 // Consolida revisões legadas (caso existam em bancos antigos) promovendo o último anexo para a ITT e removendo o histórico de revisões
@@ -42,13 +69,18 @@ async function consolidateIttAttachments() {
   }
 }
 
-// Get all ITTs
+// Get all ITTs (suporta filtros opcionais e paginação retrocompatível via ?page=&limit=)
 router.get('/', async (req, res) => {
-  const { setorId } = req.query;
+  const { setorId, status, search, page, limit } = req.query;
   
   try {
     const sectorMap = await ensureInitialEmailsSnapshot();
-    const whereClause = setorId ? { setorId: parseInt(setorId) } : {};
+    let whereClause = {};
+    if (req.user.perfil === 'GESTOR') {
+      whereClause = { setorId: { in: req.user.setores || [] } };
+    } else if (setorId && setorId !== 'TODOS') {
+      whereClause = { setorId: parseInt(setorId, 10) };
+    }
     
     const itts = await prisma.itt.findMany({
       where: whereClause,
@@ -71,10 +103,10 @@ router.get('/', async (req, res) => {
       orderBy: { data_vigencia_fim: 'asc' }
     });
 
-    const ittsAnexos = await prisma.$queryRaw`SELECT id, SUBSTR(anexos, 1, 50) as mime FROM Itt WHERE anexos IS NOT NULL`;
+    const ittsAnexos = await prisma.$queryRaw`SELECT id, SUBSTR(anexos, 1, 80) as mime FROM Itt WHERE anexos IS NOT NULL`;
 
     const mapItts = {};
-    for (const row of ittsAnexos) mapItts[row.id] = row.mime;
+    for (const row of ittsAnexos) mapItts[row.id] = normalizeAttachmentPreview(row.mime);
 
     itts.forEach(i => {
       i.emails_cobranca = resolveEmailsCobranca(i, sectorMap);
@@ -85,7 +117,7 @@ router.get('/', async (req, res) => {
     const today = new Date();
     today.setHours(0,0,0,0);
 
-    const updatedItts = itts.map(itt => {
+    let updatedItts = itts.map(itt => {
       if (itt.status === 'CANCELADO' || itt.status === 'REVISADO' || itt.status === 'EM_ANALISE' || itt.status === 'EM_ESCLARECIMENTO') {
         return itt;
       }
@@ -107,6 +139,29 @@ router.get('/', async (req, res) => {
       return { ...itt, status: calcStatus };
     });
 
+    if (status && status !== 'TODOS') {
+      updatedItts = updatedItts.filter(i => i.status === status);
+    }
+    if (search && String(search).trim()) {
+      const q = String(search).trim().toLowerCase();
+      updatedItts = updatedItts.filter(i =>
+        (i.titulo || '').toLowerCase().includes(q) ||
+        (i.setor?.nome || '').toLowerCase().includes(q) ||
+        (i.observacao || '').toLowerCase().includes(q)
+      );
+    }
+
+    if (page !== undefined) {
+      const pageNum = Math.max(1, parseInt(page, 10) || 1);
+      const limitNum = Math.min(200, Math.max(1, parseInt(limit, 10) || 20));
+      const total = updatedItts.length;
+      const start = (pageNum - 1) * limitNum;
+      return res.json({
+        data: updatedItts.slice(start, start + limitNum),
+        pagination: { page: pageNum, limit: limitNum, total, totalPages: Math.max(1, Math.ceil(total / limitNum)) }
+      });
+    }
+
     res.json(updatedItts);
   } catch (error) {
     res.status(500).json({ error: 'Erro ao buscar ITTs' });
@@ -114,13 +169,13 @@ router.get('/', async (req, res) => {
 });
 
 // Create new ITT
-router.post('/', upload.single('pdf'), async (req, res) => {
+router.post('/', requireRoles('ADMIN'), upload.single('pdf'), async (req, res) => {
   try {
     const data = req.body;
     
     let anexos = null;
     if (req.file) {
-      anexos = req.file.mimetype + '|' + req.file.buffer.toString('base64');
+      anexos = saveBufferToDisk('itts', req.file.originalname, req.file.mimetype, req.file.buffer);
     }
 
     const newItt = await prisma.itt.create({
@@ -136,6 +191,7 @@ router.post('/', upload.single('pdf'), async (req, res) => {
         anexos: anexos
       }
     });
+    await logAudit({ req, acao: 'CREATE', entidade: 'ITT', entidadeId: newItt.id, resumo: `ITT criada: ${newItt.titulo}` });
     res.status(201).json(newItt);
   } catch (error) {
     console.error(error);
@@ -144,10 +200,11 @@ router.post('/', upload.single('pdf'), async (req, res) => {
 });
 
 // Update ITT
-router.put('/:id', upload.single('pdf'), async (req, res) => {
+router.put('/:id', requireRoles('ADMIN'), upload.single('pdf'), async (req, res) => {
   try {
-    const { id } = req.params;
+    const parsedId = parseInt(req.params.id, 10);
     const data = req.body;
+    const existing = await prisma.itt.findUnique({ where: { id: parsedId }, select: { anexos: true } });
 
     const updateData = {};
     
@@ -161,10 +218,10 @@ router.put('/:id', upload.single('pdf'), async (req, res) => {
     if (data.status !== undefined) updateData.status = data.status;
 
     if (req.file) {
-      updateData.anexos = req.file.mimetype + '|' + req.file.buffer.toString('base64');
+      updateData.anexos = saveBufferToDisk('itts', req.file.originalname, req.file.mimetype, req.file.buffer);
+      if (existing?.anexos) deleteAttachmentIfDisk(existing.anexos);
     }
 
-    const parsedId = parseInt(id);
     const updated = await prisma.itt.update({
       where: { id: parsedId },
       data: updateData
@@ -175,6 +232,7 @@ router.put('/:id', upload.single('pdf'), async (req, res) => {
       where: { ittId: parsedId }
     });
 
+    await logAudit({ req, acao: 'UPDATE', entidade: 'ITT', entidadeId: updated.id, resumo: `ITT atualizada: ${updated.titulo}` });
     res.json(updated);
   } catch (error) {
     console.error(error);
@@ -185,43 +243,43 @@ router.put('/:id', upload.single('pdf'), async (req, res) => {
 // Download/View PDF
 router.get('/:id/anexo', async (req, res) => {
   try {
-    const { id } = req.params;
-    const itt = await prisma.itt.findUnique({ where: { id: parseInt(id) } });
+    const parsedId = parseInt(req.params.id, 10);
+    const itt = await prisma.itt.findUnique({ where: { id: parsedId } });
 
     if (!itt || !itt.anexos) {
       return res.status(404).json({ error: 'Anexo não encontrado' });
     }
-
-    let mimeType = 'application/pdf';
-    let base64Data = itt.anexos;
-    let extension = 'pdf';
-
-    if (itt.anexos.includes('|')) {
-      const parts = itt.anexos.split('|');
-      mimeType = parts[0];
-      base64Data = parts[1];
-      if (mimeType.includes('msword')) extension = 'doc';
-      if (mimeType.includes('wordprocessingml')) extension = 'docx';
+    if (req.user.perfil === 'GESTOR' && !(req.user.setores || []).includes(itt.setorId)) {
+      return res.status(403).json({ error: 'Sem permissão para acessar este anexo.' });
     }
 
-    const fileBuffer = Buffer.from(base64Data, 'base64');
-    res.setHeader('Content-Type', mimeType);
-    res.setHeader('Content-Disposition', `inline; filename="itt_${id}.${extension}"`);
+    const parsed = readAttachment(itt.anexos, ALLOWED_DOC_MIMES);
+    if (!parsed) {
+      return res.status(404).json({ error: 'Arquivo do anexo não encontrado.' });
+    }
+
+    const disposition = parsed.mimeType === 'application/pdf' ? 'inline' : 'attachment';
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('Content-Type', parsed.mimeType);
+    res.setHeader('Content-Disposition', `${disposition}; filename="itt_${parsedId}.${parsed.extension}"`);
     res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, proxy-revalidate');
-    res.send(fileBuffer);
+    res.send(parsed.buffer);
   } catch (error) {
     res.status(500).json({ error: 'Erro ao buscar anexo' });
   }
 });
 
 // Delete ITT PDF
-router.delete('/:id/anexo', async (req, res) => {
+router.delete('/:id/anexo', requireRoles('ADMIN'), async (req, res) => {
   try {
-    const { id } = req.params;
+    const parsedId = parseInt(req.params.id, 10);
+    const existing = await prisma.itt.findUnique({ where: { id: parsedId }, select: { anexos: true, titulo: true } });
+    if (existing?.anexos) deleteAttachmentIfDisk(existing.anexos);
     await prisma.itt.update({
-      where: { id: parseInt(id) },
+      where: { id: parsedId },
       data: { anexos: null }
     });
+    await logAudit({ req, acao: 'DELETE', entidade: 'ITT', entidadeId: parsedId, resumo: `Anexo removido da ITT ${existing?.titulo || parsedId}` });
     res.status(204).send();
   } catch (error) {
     res.status(500).json({ error: 'Erro ao remover anexo' });
@@ -229,7 +287,7 @@ router.delete('/:id/anexo', async (req, res) => {
 });
 
 // Send manual alert email
-router.post('/:id/alert-manual', async (req, res) => {
+router.post('/:id/alert-manual', requireRoles('ADMIN'), async (req, res) => {
   try {
     const { id } = req.params;
     const itt = await prisma.itt.findUnique({
@@ -290,8 +348,8 @@ router.post('/:id/alert-manual', async (req, res) => {
       .replace(/tem revisão\/vencimento em {{dias}} dias/gi, prazoTexto)
       .replace(/vencer[áa] em {{dias}} dias/gi, prazoTexto)
       .replace(/{{tipo}}/g, 'Instrução Técnica (ITT)')
-      .replace(/{{empresa}}/g, itt.titulo)
-      .replace(/{{setor}}/g, itt.setor.nome)
+      .replace(/{{empresa}}/g, escapeHtml(itt.titulo))
+      .replace(/{{setor}}/g, escapeHtml(itt.setor.nome))
       .replace(/{{dias}}/g, diasAbs)
       .replace(/{{prazo_texto}}/g, prazoTexto)
       .replace(/{{data_vencimento}}/g, dataFormatada)
@@ -321,10 +379,11 @@ router.post('/:id/alert-manual', async (req, res) => {
 });
 
 // Delete ITT
-router.delete('/:id', async (req, res) => {
+router.delete('/:id', requireRoles('ADMIN'), async (req, res) => {
   try {
-    const { id } = req.params;
-    const parsedId = parseInt(id);
+    const parsedId = parseInt(req.params.id, 10);
+    const existing = await prisma.itt.findUnique({ where: { id: parsedId }, select: { anexos: true, titulo: true } });
+    if (existing?.anexos) deleteAttachmentIfDisk(existing.anexos);
 
     await prisma.historicoAlertaItt.deleteMany({
       where: { ittId: parsedId }
@@ -341,6 +400,8 @@ router.delete('/:id', async (req, res) => {
     await prisma.itt.delete({
       where: { id: parsedId }
     });
+
+    await logAudit({ req, acao: 'DELETE', entidade: 'ITT', entidadeId: parsedId, resumo: `ITT excluída: ${existing?.titulo || parsedId}` });
     
     res.status(204).send();
   } catch (error) {

@@ -1,0 +1,19 @@
+# Exemplo de configuração Caddy para publicar a aplicação com HTTPS (TLS automático)
+# Renomeie para Caddyfile e substitua "contratos.suaempresa.com.br" pelo seu domínio real.
+# Para rede interna sem domínio público, utilize: tls internal
+
+contratos.suaempresa.com.br {
+    encode gzip zstd
+
+    # Cabeçalhos de segurança adicionais
+    header {
+        Strict-Transport-Security "max-age=31536000; includeSubDomains"
+        X-Content-Type-Options "nosniff"
+        X-Frame-Options "SAMEORIGIN"
+        Referrer-Policy "strict-origin-when-cross-origin"
+        -Server
+    }
+
+    # Encaminha para o container frontend (Nginx na porta 80 ou 8080)
+    reverse_proxy 127.0.0.1:80
+}

@@ -1,7 +1,7 @@
 const nodemailer = require('nodemailer');
 const prisma = require('../prisma');
 
-const sendEmail = async (to, subject, html) => {
+const sendEmail = async (to, subject, html, options = {}) => {
   // Buscar configs SMTP no banco de dados (ignorando o .env)
   const configs = await prisma.configuracao.findMany({
     where: { chave: { in: ['SMTP_HOST', 'SMTP_PORT', 'SMTP_USER', 'SMTP_PASS', 'SMTP_FROM'] } }
@@ -29,12 +29,18 @@ const sendEmail = async (to, subject, html) => {
       },
     });
 
-    const info = await transporter.sendMail({
+    const mailOptions = {
       from: SMTP_FROM || '"Controle de Contratos" <nao-responda@hospital.com>',
       to,
       subject,
       html,
-    });
+    };
+    if (options.cc) mailOptions.cc = options.cc;
+    if (Array.isArray(options.attachments) && options.attachments.length > 0) {
+      mailOptions.attachments = options.attachments;
+    }
+
+    const info = await transporter.sendMail(mailOptions);
 
     console.log(`E-mail enviado: ${info.messageId}`);
     return { success: true, error: null };
