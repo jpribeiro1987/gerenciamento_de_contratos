@@ -184,6 +184,7 @@ async function enviarEmailCobrancaEsclarecimento(esclarecimento, tipoEnvio = 'CO
   }
 
   const baseUrl = await getAppBaseUrl();
+  const appUrl = `${baseUrl}/`;
   const directLink = `${baseUrl}/?esclarecimentoId=${esclarecimento.id}`;
   const diasAberto = calcDiasEmAberto(esclarecimento.data_solicitacao);
   const anexos = safeParseJsonArray(esclarecimento.anexos_solicitacao);
@@ -250,7 +251,7 @@ async function enviarEmailCobrancaEsclarecimento(esclarecimento, tipoEnvio = 'CO
           </a>
         </div>
         <p style="font-size: 12px; color: #6b7280; text-align: center; margin-top: 10px;">
-          Link direto: <a href="${escapeHtml(directLink)}" style="color: #4f46e5;">${escapeHtml(directLink)}</a>
+          Acesse o sistema pelo endereço: <a href="${escapeHtml(appUrl)}" style="color: #4f46e5;">${escapeHtml(appUrl)}</a>
         </p>
       </div>
     </div>
@@ -324,6 +325,7 @@ async function enviarEmailEnvioAprovacaoAdmin(esclarecimento, entityInfo, fallba
     }
 
     const baseUrl = await getAppBaseUrl();
+    const appUrl = `${baseUrl}/`;
     const directLink = `${baseUrl}/?esclarecimentoId=${esclarecimento.id}`;
     const anexosResp = safeParseJsonArray(esclarecimento.anexos_resposta);
     const dataRespFmt = esclarecimento.data_resposta
@@ -376,7 +378,7 @@ async function enviarEmailEnvioAprovacaoAdmin(esclarecimento, entityInfo, fallba
             </a>
           </div>
           <p style="font-size: 12px; color: #6b7280; text-align: center; margin-top: 10px;">
-            Link direto: <a href="${escapeHtml(directLink)}" style="color: #2563eb;">${escapeHtml(directLink)}</a>
+            Acesse o sistema pelo endereço: <a href="${escapeHtml(appUrl)}" style="color: #2563eb;">${escapeHtml(appUrl)}</a>
           </p>
         </div>
       </div>
@@ -409,6 +411,7 @@ async function enviarEmailAprovacaoEsclarecimento(esclarecimento, entityInfo, fa
     }
 
     const baseUrl = await getAppBaseUrl();
+    const appUrl = `${baseUrl}/`;
     const directLink = `${baseUrl}/?esclarecimentoId=${esclarecimento.id}`;
     const dataAprovFmt = esclarecimento.data_aprovacao
       ? new Date(esclarecimento.data_aprovacao).toLocaleString('pt-BR')
@@ -454,7 +457,7 @@ async function enviarEmailAprovacaoEsclarecimento(esclarecimento, entityInfo, fa
             </a>
           </div>
           <p style="font-size: 12px; color: #6b7280; text-align: center; margin-top: 10px;">
-            Link direto: <a href="${escapeHtml(directLink)}" style="color: #10b981;">${escapeHtml(directLink)}</a>
+            Acesse o sistema pelo endereço: <a href="${escapeHtml(appUrl)}" style="color: #10b981;">${escapeHtml(appUrl)}</a>
           </p>
         </div>
       </div>
@@ -497,6 +500,7 @@ async function enviarEmailReprovacaoEsclarecimento(esclarecimento, entityInfo, n
     }
 
     const baseUrl = await getAppBaseUrl();
+    const appUrl = `${baseUrl}/`;
     const directLink = `${baseUrl}/?esclarecimentoId=${esclarecimento.id}`;
     const rodada = esclarecimento.total_rodadas || 2;
     const subject = `[Esclarecimento Reprovado — Nova Pendência (Rodada ${rodada})] ${entityInfo.moduloLabel}: ${entityInfo.nome}`;
@@ -547,7 +551,7 @@ async function enviarEmailReprovacaoEsclarecimento(esclarecimento, entityInfo, n
             </a>
           </div>
           <p style="font-size: 12px; color: #6b7280; text-align: center; margin-top: 10px;">
-            Link direto: <a href="${escapeHtml(directLink)}" style="color: #dc2626;">${escapeHtml(directLink)}</a>
+            Acesse o sistema pelo endereço: <a href="${escapeHtml(appUrl)}" style="color: #dc2626;">${escapeHtml(appUrl)}</a>
           </p>
         </div>
       </div>

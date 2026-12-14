@@ -451,8 +451,15 @@ async function runTests() {
       }
     });
 
-    await test('15. Domínio padrão http://sg.hsa/ nos links de e-mails de esclarecimentos e contratos', async () => {
-      const { getAppBaseUrl, normalizeBaseUrl } = require('../src/services/emailService');
+    await test('15. Domínio padrão http://sg.hsa/ e fallback antispam SMTP (554 5.7.1)', async () => {
+      const {
+        getAppBaseUrl,
+        normalizeBaseUrl,
+        wrapHtmlDocument,
+        htmlToPlainText,
+        isPolicyRejectionError,
+        buildPolicySafeHtmlVariants
+      } = require('../src/services/emailService');
       const prevEnv = process.env.APP_BASE_URL;
       delete process.env.APP_BASE_URL;
       try {
@@ -466,6 +473,26 @@ async function runTests() {
         assert.strictEqual(resolved, 'http://sg.hsa');
         assert.strictEqual(`${resolved}/?esclarecimentoId=42`, 'http://sg.hsa/?esclarecimentoId=42');
         assert.strictEqual(`${resolved}/?revisaoId=10&etapa=TECNICA`, 'http://sg.hsa/?revisaoId=10&etapa=TECNICA');
+
+        // Verifica higiene HTML + texto puro + detecção de 554 5.7.1
+        const sampleHtml = '<div><a href="http://sg.hsa/?esclarecimentoId=5">Responder</a><p>Acesse: <a href="http://sg.hsa/">http://sg.hsa/</a></p></div>';
+        const wrapped = wrapHtmlDocument(sampleHtml);
+        assert.ok(wrapped.startsWith('<!DOCTYPE html>'));
+        assert.ok(htmlToPlainText(wrapped).includes('Responder'));
+        assert.strictEqual(isPolicyRejectionError(new Error('Message failed: 554 5.7.1 Rejected for policy reason')), true);
+        assert.strictEqual(isPolicyRejectionError(new Error('Invalid login: 535')), false);
+
+        // Verifica variantes de fallback para bloqueio 554 5.7.1
+        const variants = buildPolicySafeHtmlVariants(sampleHtml, resolved);
+        assert.strictEqual(variants.length, 3);
+        assert.ok(variants[0].html.includes('href="http://sg.hsa"'));
+        assert.ok(!variants[0].html.includes('esclarecimentoId=5'));
+        assert.ok(variants[0].html.includes('>sg.hsa</a>'));
+        assert.ok(!variants[1].html.includes('<a '));
+        assert.ok(variants[1].html.includes('http://sg.hsa/'));
+        assert.ok(!variants[2].html.includes('http://'));
+        assert.ok(variants[2].html.includes('sg.hsa'));
+
         await prisma.configuracao.deleteMany({ where: { chave: 'APP_BASE_URL' } });
       } finally {
         if (prevEnv !== undefined) process.env.APP_BASE_URL = prevEnv;

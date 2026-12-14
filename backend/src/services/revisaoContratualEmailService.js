@@ -71,6 +71,7 @@ async function enviarEmailDisparoSetorial(revisao, etapa, fallbackOrigin = null,
   }
 
   const baseUrl = await getAppBaseUrl();
+  const appUrl = `${baseUrl}/`;
   const link = `${baseUrl}/?revisaoId=${revisao.id}&etapa=${etapa.codigo_etapa}`;
   const prazoFmt = revisao.prazo_limite
     ? new Date(revisao.prazo_limite).toLocaleDateString('pt-BR', { timeZone: 'UTC' })
@@ -102,7 +103,7 @@ async function enviarEmailDisparoSetorial(revisao, etapa, fallbackOrigin = null,
           </a>
         </div>
         <p style="font-size: 12px; color: #6b7280; text-align: center; margin-top: 10px;">
-          Link direto: <a href="${escapeHtml(link)}" style="color: #4f46e5;">${escapeHtml(link)}</a>
+          Acesse o sistema pelo endereço: <a href="${escapeHtml(appUrl)}" style="color: #4f46e5;">${escapeHtml(appUrl)}</a>
         </p>
       </div>
     </div>
@@ -117,6 +118,7 @@ async function enviarEmailParecerEmitidoAdmin(revisao, etapa, todasAprovadas, fa
   if (!destinatarios) return { success: false, error: 'Nenhum e-mail de administrador encontrado.' };
 
   const baseUrl = await getAppBaseUrl();
+  const appUrl = `${baseUrl}/`;
   const link = `${baseUrl}/?revisaoId=${revisao.id}`;
   const parecerLabel = PARECER_LABELS[etapa.status_parecer] || etapa.status_parecer;
   const headerColor = etapa.status_parecer === 'APROVADO'
@@ -142,7 +144,7 @@ async function enviarEmailParecerEmitidoAdmin(revisao, etapa, todasAprovadas, fa
           </a>
         </div>
         <p style="font-size: 12px; color: #6b7280; text-align: center; margin-top: 10px;">
-          Link direto: <a href="${escapeHtml(link)}" style="color: #4f46e5;">${escapeHtml(link)}</a>
+          Acesse o sistema pelo endereço: <a href="${escapeHtml(appUrl)}" style="color: #4f46e5;">${escapeHtml(appUrl)}</a>
         </p>
       </div>
     </div>
@@ -156,6 +158,7 @@ async function enviarEmailCobrancaPrazoRevisao(revisao, etapa, fallbackOrigin = 
   if (!destinatarios) return { success: false, error: 'Nenhum e-mail configurado no setor.' };
 
   const baseUrl = await getAppBaseUrl();
+  const appUrl = `${baseUrl}/`;
   const link = `${baseUrl}/?revisaoId=${revisao.id}&etapa=${etapa.codigo_etapa}`;
   const prazoFmt = revisao.prazo_limite
     ? new Date(revisao.prazo_limite).toLocaleDateString('pt-BR', { timeZone: 'UTC' })
@@ -183,7 +186,7 @@ async function enviarEmailCobrancaPrazoRevisao(revisao, etapa, fallbackOrigin = 
           </a>
         </div>
         <p style="font-size: 12px; color: #6b7280; text-align: center; margin-top: 10px;">
-          Link direto: <a href="${escapeHtml(link)}" style="color: ${headerBg};">${escapeHtml(link)}</a>
+          Acesse o sistema pelo endereço: <a href="${escapeHtml(appUrl)}" style="color: ${headerBg};">${escapeHtml(appUrl)}</a>
         </p>
       </div>
     </div>
@@ -222,7 +225,7 @@ async function enviarEmailPublicacaoContrato(revisao, contratoId, fallbackOrigin
           </a>
         </div>
         <p style="font-size: 12px; color: #6b7280; text-align: center; margin-top: 10px;">
-          Link direto: <a href="${escapeHtml(appLink)}" style="color: #10b981;">${escapeHtml(appLink)}</a>
+          Acesse o sistema pelo endereço: <a href="${escapeHtml(appLink)}" style="color: #10b981;">${escapeHtml(appLink)}</a>
         </p>
       </div>
     </div>
@@ -236,6 +239,7 @@ async function enviarEmailNovaSolicitacaoGestor(revisao, fallbackOrigin = null) 
   if (!destinatarios) return { success: false, error: 'Nenhum e-mail de administrador configurado.' };
 
   const baseUrl = await getAppBaseUrl();
+  const appUrl = `${baseUrl}/`;
   const link = `${baseUrl}/?revisaoId=${revisao.id}`;
   const tipoLabel = revisao.tipo_processo === 'REVISAO' ? 'Revisão Contratual' : 'Elaboração de Novo Contrato';
   const subject = `[Nova Solicitação — ${tipoLabel}] ${revisao.numero_processo}: ${revisao.contraparte}`;
@@ -257,7 +261,7 @@ async function enviarEmailNovaSolicitacaoGestor(revisao, fallbackOrigin = null) 
           </a>
         </div>
         <p style="font-size: 12px; color: #6b7280; text-align: center; margin-top: 10px;">
-          Link direto: <a href="${escapeHtml(link)}" style="color: #0ea5e9;">${escapeHtml(link)}</a>
+          Acesse o sistema pelo endereço: <a href="${escapeHtml(appUrl)}" style="color: #0ea5e9;">${escapeHtml(appUrl)}</a>
         </p>
       </div>
     </div>
@@ -315,6 +319,7 @@ async function enviarEmailComentarioRevisao(revisao, comentario, autorPerfil, fa
   if (unique.length === 0) return { success: false, error: 'Sem destinatários.' };
 
   const baseUrl = await getAppBaseUrl();
+  const appUrl = `${baseUrl}/`;
   const link = `${baseUrl}/?revisaoId=${revisao.id}&etapa=COMENTARIOS`;
   const subject = `[Comentário — ${revisao.numero_processo}] ${revisao.contraparte}`;
   const html = `
@@ -329,7 +334,7 @@ async function enviarEmailComentarioRevisao(revisao, comentario, autorPerfil, fa
           <a href="${escapeHtml(link)}" style="display: inline-block; background: #4f46e5; color: #ffffff; text-decoration: none; padding: 10px 20px; border-radius: 8px; font-weight: bold; font-size: 13px;">Responder no Sistema</a>
         </div>
         <p style="font-size: 12px; color: #6b7280; text-align: center; margin-top: 10px;">
-          Link direto: <a href="${escapeHtml(link)}" style="color: #4f46e5;">${escapeHtml(link)}</a>
+          Acesse o sistema pelo endereço: <a href="${escapeHtml(appUrl)}" style="color: #4f46e5;">${escapeHtml(appUrl)}</a>
         </p>
       </div>
     </div>
