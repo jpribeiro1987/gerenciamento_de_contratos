@@ -450,6 +450,27 @@ async function runTests() {
         assert.strictEqual(r.status, 204);
       }
     });
+
+    await test('15. Domínio padrão http://sg.hsa/ nos links de e-mails de esclarecimentos e contratos', async () => {
+      const { getAppBaseUrl, normalizeBaseUrl } = require('../src/services/emailService');
+      const prevEnv = process.env.APP_BASE_URL;
+      delete process.env.APP_BASE_URL;
+      try {
+        await prisma.configuracao.deleteMany({ where: { chave: 'APP_BASE_URL' } });
+        assert.strictEqual(await getAppBaseUrl(), 'http://sg.hsa');
+        assert.strictEqual(normalizeBaseUrl('http://sg.hsa/'), 'http://sg.hsa');
+        assert.strictEqual(normalizeBaseUrl('sg.hsa/'), 'http://sg.hsa');
+
+        await prisma.configuracao.create({ data: { chave: 'APP_BASE_URL', valor: 'http://sg.hsa/' } });
+        const resolved = await getAppBaseUrl();
+        assert.strictEqual(resolved, 'http://sg.hsa');
+        assert.strictEqual(`${resolved}/?esclarecimentoId=42`, 'http://sg.hsa/?esclarecimentoId=42');
+        assert.strictEqual(`${resolved}/?revisaoId=10&etapa=TECNICA`, 'http://sg.hsa/?revisaoId=10&etapa=TECNICA');
+        await prisma.configuracao.deleteMany({ where: { chave: 'APP_BASE_URL' } });
+      } finally {
+        if (prevEnv !== undefined) process.env.APP_BASE_URL = prevEnv;
+      }
+    });
   } finally {
     server.close();
     await prisma.$disconnect();

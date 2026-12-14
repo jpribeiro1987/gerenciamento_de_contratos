@@ -17,6 +17,7 @@ const formatBytes = (bytes) => {
 const Configuracoes = ({ userRole = 'ADMIN' }) => {
   const [subTab, setSubTab] = useState('geral'); // 'geral' | 'fila_emails' | 'auditoria'
   const [config, setConfig] = useState({
+    APP_BASE_URL: 'http://sg.hsa/',
     EMAIL_TEMPLATE_SUBJECT_CONTRATO: '',
     EMAIL_TEMPLATE_BODY_CONTRATO: '',
     EMAIL_TEMPLATE_SUBJECT_ITT: '',
@@ -78,6 +79,7 @@ const Configuracoes = ({ userRole = 'ADMIN' }) => {
     try {
       const res = await axios.get('/api/config');
       setConfig({
+        APP_BASE_URL: res.data.APP_BASE_URL || 'http://sg.hsa/',
         EMAIL_TEMPLATE_SUBJECT_CONTRATO: res.data.EMAIL_TEMPLATE_SUBJECT_CONTRATO || 'Alerta de Vencimento: Contrato {{empresa}}',
         EMAIL_TEMPLATE_BODY_CONTRATO: res.data.EMAIL_TEMPLATE_BODY_CONTRATO || '<p>O contrato com a empresa <b>{{empresa}}</b> (Setor: {{setor}}) vencerá em {{dias}} dias, no dia {{data_vencimento}}.</p>',
         EMAIL_TEMPLATE_SUBJECT_ITT: res.data.EMAIL_TEMPLATE_SUBJECT_ITT || 'Alerta de Vencimento: ITT {{empresa}}',
@@ -509,12 +511,32 @@ const Configuracoes = ({ userRole = 'ADMIN' }) => {
             <code>{`{{setor}}`}</code> : Nome do Setor Responsável<br/>
             <code>{`{{dias}}`}</code> : Dias restantes para o vencimento<br/>
             <code>{`{{data_vencimento}}`}</code> : Data de vigência formatada (ex: 31/12/2026)<br/>
-            <code>{`{{status_vencimento}}`}</code> : "VENCERÁ EM" (se no prazo) ou "VENCEU HÁ" (se atrasado)
+            <code>{`{{status_vencimento}}`}</code> : "VENCERÁ EM" (se no prazo) ou "VENCEU HÁ" (se atrasado)<br/>
+            <code>{`{{link}}`}</code> : Endereço do sistema configurado abaixo (ex: http://sg.hsa/)
           </p>
         </div>
 
         <form onSubmit={handleSave} style={{ display: 'flex', flexDirection: 'column', gap: '24px' }}>
           
+          <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
+            <label style={{ fontWeight: 500, color: 'var(--text-muted)' }}>
+              Domínio / URL Base para Links dos E-mails
+            </label>
+            <input 
+              type="url" 
+              name="APP_BASE_URL" 
+              value={config.APP_BASE_URL} 
+              onChange={handleChange} 
+              placeholder="http://sg.hsa/"
+              required
+              style={{
+                background: 'rgba(0,0,0,0.2)', border: '1px solid var(--panel-border)', 
+                color: 'var(--text-main)', padding: '12px', borderRadius: '6px', outline: 'none'
+              }}
+            />
+            <small style={{ color: 'var(--text-muted)' }}>Domínio utilizado nos links enviados nos e-mails de esclarecimentos (ITT, Contratos, Documentos) e revisões contratuais.</small>
+          </div>
+
           <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
             <label style={{ fontWeight: 500, color: 'var(--text-muted)' }}>
               <Clock size={16} style={{ display: 'inline', verticalAlign: 'middle', marginRight: '6px' }} />

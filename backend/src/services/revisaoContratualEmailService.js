@@ -1,5 +1,5 @@
 const prisma = require('../prisma');
-const { sendEmail } = require('./emailService');
+const { sendEmail, getAppBaseUrl } = require('./emailService');
 
 function escapeHtml(str) {
   if (!str) return '';
@@ -9,24 +9,6 @@ function escapeHtml(str) {
     .replace(/>/g, '&gt;')
     .replace(/"/g, '&quot;')
     .replace(/'/g, '&#039;');
-}
-
-async function getAppBaseUrl(fallbackOrigin) {
-  try {
-    const cfg = await prisma.configuracao.findUnique({ where: { chave: 'APP_BASE_URL' } });
-    if (cfg?.valor && cfg.valor.trim()) {
-      return cfg.valor.trim().replace(/\/+$/, '');
-    }
-  } catch {
-    // ignore
-  }
-  if (process.env.APP_BASE_URL) {
-    return process.env.APP_BASE_URL.trim().replace(/\/+$/, '');
-  }
-  if (fallbackOrigin) {
-    return String(fallbackOrigin).trim().replace(/\/+$/, '');
-  }
-  return 'http://localhost:5173';
 }
 
 async function resolveEmailsSetor(setorId) {
@@ -88,7 +70,7 @@ async function enviarEmailDisparoSetorial(revisao, etapa, fallbackOrigin = null,
     return { success: false, error: `Nenhum e-mail cadastrado para o setor ${etapa.setor_nome || etapa.setorId}.`, destinatarios: '' };
   }
 
-  const baseUrl = await getAppBaseUrl(fallbackOrigin);
+  const baseUrl = await getAppBaseUrl();
   const link = `${baseUrl}/?revisaoId=${revisao.id}&etapa=${etapa.codigo_etapa}`;
   const prazoFmt = revisao.prazo_limite
     ? new Date(revisao.prazo_limite).toLocaleDateString('pt-BR', { timeZone: 'UTC' })
@@ -119,6 +101,9 @@ async function enviarEmailDisparoSetorial(revisao, etapa, fallbackOrigin = null,
             Acessar Checklist e Emitir Parecer
           </a>
         </div>
+        <p style="font-size: 12px; color: #6b7280; text-align: center; margin-top: 10px;">
+          Link direto: <a href="${escapeHtml(link)}" style="color: #4f46e5;">${escapeHtml(link)}</a>
+        </p>
       </div>
     </div>
   `;
@@ -131,7 +116,7 @@ async function enviarEmailParecerEmitidoAdmin(revisao, etapa, todasAprovadas, fa
   const destinatarios = await resolveEmailsAdmin(revisao);
   if (!destinatarios) return { success: false, error: 'Nenhum e-mail de administrador encontrado.' };
 
-  const baseUrl = await getAppBaseUrl(fallbackOrigin);
+  const baseUrl = await getAppBaseUrl();
   const link = `${baseUrl}/?revisaoId=${revisao.id}`;
   const parecerLabel = PARECER_LABELS[etapa.status_parecer] || etapa.status_parecer;
   const headerColor = etapa.status_parecer === 'APROVADO'
@@ -156,6 +141,9 @@ async function enviarEmailParecerEmitidoAdmin(revisao, etapa, todasAprovadas, fa
             Abrir Processo de Revisão
           </a>
         </div>
+        <p style="font-size: 12px; color: #6b7280; text-align: center; margin-top: 10px;">
+          Link direto: <a href="${escapeHtml(link)}" style="color: #4f46e5;">${escapeHtml(link)}</a>
+        </p>
       </div>
     </div>
   `;
@@ -167,7 +155,7 @@ async function enviarEmailCobrancaPrazoRevisao(revisao, etapa, fallbackOrigin = 
   const destinatarios = await resolveEmailsSetor(etapa.setorId);
   if (!destinatarios) return { success: false, error: 'Nenhum e-mail configurado no setor.' };
 
-  const baseUrl = await getAppBaseUrl(fallbackOrigin);
+  const baseUrl = await getAppBaseUrl();
   const link = `${baseUrl}/?revisaoId=${revisao.id}&etapa=${etapa.codigo_etapa}`;
   const prazoFmt = revisao.prazo_limite
     ? new Date(revisao.prazo_limite).toLocaleDateString('pt-BR', { timeZone: 'UTC' })
@@ -194,6 +182,9 @@ async function enviarEmailCobrancaPrazoRevisao(revisao, etapa, fallbackOrigin = 
             Emitir Parecer Agora
           </a>
         </div>
+        <p style="font-size: 12px; color: #6b7280; text-align: center; margin-top: 10px;">
+          Link direto: <a href="${escapeHtml(link)}" style="color: ${headerBg};">${escapeHtml(link)}</a>
+        </p>
       </div>
     </div>
   `;
@@ -212,7 +203,8 @@ async function enviarEmailPublicacaoContrato(revisao, contratoId, fallbackOrigin
   const destinatarios = [...new Set(allEmails)].join(', ');
   if (!destinatarios) return { success: false, error: 'Nenhum e-mail de setor encontrado.' };
 
-  const baseUrl = await getAppBaseUrl(fallbackOrigin);
+  const baseUrl = await getAppBaseUrl();
+  const appLink = `${baseUrl}/`;
   const subject = `[Contrato Publicado] ${revisao.numero_processo}: ${revisao.contraparte}`;
   const html = `
     <div style="font-family: Arial, sans-serif; max-width: 640px; margin: 0 auto; color: #1f2937; border: 1px solid #e5e7eb; border-radius: 10px; overflow: hidden;">
@@ -225,10 +217,13 @@ async function enviarEmailPublicacaoContrato(revisao, contratoId, fallbackOrigin
         <p><b>Objeto:</b> ${escapeHtml(revisao.objeto_resumido)}</p>
         ${revisao.link_arquivamento ? `<p><b>Local / Link de Arquivamento:</b> ${escapeHtml(revisao.link_arquivamento)}</p>` : ''}
         <div style="text-align: center; margin: 22px 0 6px;">
-          <a href="${escapeHtml(baseUrl)}" style="display: inline-block; background: #10b981; color: #ffffff; text-decoration: none; padding: 12px 24px; border-radius: 8px; font-weight: bold; font-size: 14px;">
+          <a href="${escapeHtml(appLink)}" style="display: inline-block; background: #10b981; color: #ffffff; text-decoration: none; padding: 12px 24px; border-radius: 8px; font-weight: bold; font-size: 14px;">
             Acessar Sistema de Contratos
           </a>
         </div>
+        <p style="font-size: 12px; color: #6b7280; text-align: center; margin-top: 10px;">
+          Link direto: <a href="${escapeHtml(appLink)}" style="color: #10b981;">${escapeHtml(appLink)}</a>
+        </p>
       </div>
     </div>
   `;
@@ -240,7 +235,7 @@ async function enviarEmailNovaSolicitacaoGestor(revisao, fallbackOrigin = null) 
   const destinatarios = await resolveEmailsAdmin(revisao);
   if (!destinatarios) return { success: false, error: 'Nenhum e-mail de administrador configurado.' };
 
-  const baseUrl = await getAppBaseUrl(fallbackOrigin);
+  const baseUrl = await getAppBaseUrl();
   const link = `${baseUrl}/?revisaoId=${revisao.id}`;
   const tipoLabel = revisao.tipo_processo === 'REVISAO' ? 'Revisão Contratual' : 'Elaboração de Novo Contrato';
   const subject = `[Nova Solicitação — ${tipoLabel}] ${revisao.numero_processo}: ${revisao.contraparte}`;
@@ -261,6 +256,9 @@ async function enviarEmailNovaSolicitacaoGestor(revisao, fallbackOrigin = null) 
             Abrir Triagem no Sistema
           </a>
         </div>
+        <p style="font-size: 12px; color: #6b7280; text-align: center; margin-top: 10px;">
+          Link direto: <a href="${escapeHtml(link)}" style="color: #0ea5e9;">${escapeHtml(link)}</a>
+        </p>
       </div>
     </div>
   `;
@@ -316,7 +314,7 @@ async function enviarEmailComentarioRevisao(revisao, comentario, autorPerfil, fa
   const unique = [...new Set(destinatariosList)].filter(e => e.toLowerCase() !== String(comentario.autor_email || '').toLowerCase());
   if (unique.length === 0) return { success: false, error: 'Sem destinatários.' };
 
-  const baseUrl = await getAppBaseUrl(fallbackOrigin);
+  const baseUrl = await getAppBaseUrl();
   const link = `${baseUrl}/?revisaoId=${revisao.id}&etapa=COMENTARIOS`;
   const subject = `[Comentário — ${revisao.numero_processo}] ${revisao.contraparte}`;
   const html = `
@@ -330,6 +328,9 @@ async function enviarEmailComentarioRevisao(revisao, comentario, autorPerfil, fa
         <div style="text-align: center;">
           <a href="${escapeHtml(link)}" style="display: inline-block; background: #4f46e5; color: #ffffff; text-decoration: none; padding: 10px 20px; border-radius: 8px; font-weight: bold; font-size: 13px;">Responder no Sistema</a>
         </div>
+        <p style="font-size: 12px; color: #6b7280; text-align: center; margin-top: 10px;">
+          Link direto: <a href="${escapeHtml(link)}" style="color: #4f46e5;">${escapeHtml(link)}</a>
+        </p>
       </div>
     </div>
   `;

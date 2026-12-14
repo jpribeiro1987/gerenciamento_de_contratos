@@ -1,6 +1,6 @@
 const cron = require('node-cron');
 const prisma = require('../prisma');
-const { sendEmail } = require('./emailService');
+const { sendEmail, getAppBaseUrl } = require('./emailService');
 const { ensureInitialEmailsSnapshot, resolveEmailsCobranca } = require('./cobrancaHelper');
 const { getEntityInfo, enviarEmailCobrancaEsclarecimento } = require('./esclarecimentoEmailService');
 const { enviarEmailCobrancaPrazoRevisao } = require('./revisaoContratualEmailService');
@@ -102,9 +102,10 @@ async function checkContractsAndAlert() {
           
           const configSubject = await prisma.configuracao.findUnique({ where: { chave: 'EMAIL_TEMPLATE_SUBJECT_CONTRATO' } });
           const configBody = await prisma.configuracao.findUnique({ where: { chave: 'EMAIL_TEMPLATE_BODY_CONTRATO' } });
+          const appUrl = `${await getAppBaseUrl()}/`;
 
           let subject = configSubject?.valor || `Alerta de Vencimento: Contrato {{empresa}}`;
-          let html = configBody?.valor || `<p>O contrato com a empresa <b>{{empresa}}</b> (Setor: {{setor}}) vencerá em {{dias}} dias, no dia {{data_vencimento}}.</p><p>Por favor, providencie a renovação.</p>`;
+          let html = configBody?.valor || `<p>O contrato com a empresa <b>{{empresa}}</b> (Setor: {{setor}}) vencerá em {{dias}} dias, no dia {{data_vencimento}}.</p><p>Por favor, providencie a renovação acessando o sistema em <a href="${escapeHtml(appUrl)}">${escapeHtml(appUrl)}</a>.</p>`;
 
           const dataFormatada = contract.data_vigencia_fim.toLocaleDateString('pt-BR');
           
@@ -121,7 +122,8 @@ async function checkContractsAndAlert() {
             .replace(/{{dias}}/g, diasAbs)
             .replace(/{{prazo_texto}}/g, prazoTexto)
             .replace(/{{data_vencimento}}/g, dataFormatada)
-            .replace(/{{status_vencimento}}/g, diffDays >= 0 ? 'VENCERÁ EM' : 'VENCEU HÁ');
+            .replace(/{{status_vencimento}}/g, diffDays >= 0 ? 'VENCERÁ EM' : 'VENCEU HÁ')
+            .replace(/{{link}}/g, appUrl);
 
           html = html
             .replace(/vencer[áa] em {{dias}} dias/gi, prazoTexto)
@@ -131,7 +133,8 @@ async function checkContractsAndAlert() {
             .replace(/{{dias}}/g, diasAbs)
             .replace(/{{prazo_texto}}/g, prazoTexto)
             .replace(/{{data_vencimento}}/g, dataFormatada)
-            .replace(/{{status_vencimento}}/g, diffDays >= 0 ? 'VENCERÁ EM' : 'VENCEU HÁ');
+            .replace(/{{status_vencimento}}/g, diffDays >= 0 ? 'VENCERÁ EM' : 'VENCEU HÁ')
+            .replace(/{{link}}/g, escapeHtml(appUrl));
 
           const { success, error } = await sendEmail(uniqueEmails, subject, html);
 
@@ -234,9 +237,10 @@ async function checkIttsAndAlert() {
           
           const configSubject = await prisma.configuracao.findUnique({ where: { chave: 'EMAIL_TEMPLATE_SUBJECT_ITT' } });
           const configBody = await prisma.configuracao.findUnique({ where: { chave: 'EMAIL_TEMPLATE_BODY_ITT' } });
+          const appUrl = `${await getAppBaseUrl()}/`;
 
           let subject = configSubject?.valor || `Alerta de Vencimento: ITT {{empresa}}`;
-          let html = configBody?.valor || `<p>A Instrução Técnica <b>{{empresa}}</b> (Setor: {{setor}}) tem revisão/vencimento em {{dias}} dias, no dia {{data_vencimento}}.</p><p>Por favor, providencie a revisão.</p>`;
+          let html = configBody?.valor || `<p>A Instrução Técnica <b>{{empresa}}</b> (Setor: {{setor}}) tem revisão/vencimento em {{dias}} dias, no dia {{data_vencimento}}.</p><p>Por favor, providencie a revisão acessando o sistema em <a href="${escapeHtml(appUrl)}">${escapeHtml(appUrl)}</a>.</p>`;
 
           const dataFormatada = itt.data_vigencia_fim.toLocaleDateString('pt-BR', { timeZone: 'UTC' });
           
@@ -254,7 +258,8 @@ async function checkIttsAndAlert() {
             .replace(/{{dias}}/g, diasAbs)
             .replace(/{{prazo_texto}}/g, prazoTexto)
             .replace(/{{data_vencimento}}/g, dataFormatada)
-            .replace(/{{status_vencimento}}/g, diffDays >= 0 ? 'VENCERÁ EM' : 'VENCEU HÁ');
+            .replace(/{{status_vencimento}}/g, diffDays >= 0 ? 'VENCERÁ EM' : 'VENCEU HÁ')
+            .replace(/{{link}}/g, appUrl);
 
           html = html
             .replace(/tem revisão\/vencimento em {{dias}} dias/gi, prazoTexto)
@@ -265,7 +270,8 @@ async function checkIttsAndAlert() {
             .replace(/{{dias}}/g, diasAbs)
             .replace(/{{prazo_texto}}/g, prazoTexto)
             .replace(/{{data_vencimento}}/g, dataFormatada)
-            .replace(/{{status_vencimento}}/g, diffDays >= 0 ? 'VENCERÁ EM' : 'VENCEU HÁ');
+            .replace(/{{status_vencimento}}/g, diffDays >= 0 ? 'VENCERÁ EM' : 'VENCEU HÁ')
+            .replace(/{{link}}/g, escapeHtml(appUrl));
 
           const { success, error } = await sendEmail(uniqueEmails, subject, html);
 
@@ -351,9 +357,10 @@ async function checkDocumentosAndAlert() {
           
           const configSubject = await prisma.configuracao.findUnique({ where: { chave: 'EMAIL_TEMPLATE_SUBJECT_DOC' } });
           const configBody = await prisma.configuracao.findUnique({ where: { chave: 'EMAIL_TEMPLATE_BODY_DOC' } });
+          const appUrl = `${await getAppBaseUrl()}/`;
 
           let subject = configSubject?.valor || `Alerta de Vencimento: Documento {{empresa}}`;
-          let html = configBody?.valor || `<p>O Documento <b>{{empresa}}</b> (Setor: {{setor}}) vencerá em {{dias}} dias, no dia {{data_vencimento}}.</p><p>Por favor, providencie a renovação.</p>`;
+          let html = configBody?.valor || `<p>O Documento <b>{{empresa}}</b> (Setor: {{setor}}) vencerá em {{dias}} dias, no dia {{data_vencimento}}.</p><p>Por favor, providencie a renovação acessando o sistema em <a href="${escapeHtml(appUrl)}">${escapeHtml(appUrl)}</a>.</p>`;
 
           const dataFormatada = doc.data_vigencia_fim.toLocaleDateString('pt-BR', { timeZone: 'UTC' });
           
@@ -370,7 +377,8 @@ async function checkDocumentosAndAlert() {
             .replace(/{{dias}}/g, diasAbs)
             .replace(/{{prazo_texto}}/g, prazoTexto)
             .replace(/{{data_vencimento}}/g, dataFormatada)
-            .replace(/{{status_vencimento}}/g, diffDays >= 0 ? 'VENCERÁ EM' : 'VENCEU HÁ');
+            .replace(/{{status_vencimento}}/g, diffDays >= 0 ? 'VENCERÁ EM' : 'VENCEU HÁ')
+            .replace(/{{link}}/g, appUrl);
 
           html = html
             .replace(/vencer[áa] em {{dias}} dias/gi, prazoTexto)
@@ -380,7 +388,8 @@ async function checkDocumentosAndAlert() {
             .replace(/{{dias}}/g, diasAbs)
             .replace(/{{prazo_texto}}/g, prazoTexto)
             .replace(/{{data_vencimento}}/g, dataFormatada)
-            .replace(/{{status_vencimento}}/g, diffDays >= 0 ? 'VENCERÁ EM' : 'VENCEU HÁ');
+            .replace(/{{status_vencimento}}/g, diffDays >= 0 ? 'VENCERÁ EM' : 'VENCEU HÁ')
+            .replace(/{{link}}/g, escapeHtml(appUrl));
 
           const { success, error } = await sendEmail(uniqueEmails, subject, html);
 
@@ -528,6 +537,7 @@ async function checkReajustesAndAlert() {
 
       const dataFmt = new Date(c.data_proximo_reajuste).toLocaleDateString('pt-BR', { timeZone: 'UTC' });
       const indice = c.indice_reajuste || 'Índice Contratual';
+      const appUrl = `${await getAppBaseUrl()}/`;
       const subject = `Alerta de Reajuste Contratual (${indice}): ${c.empresa}`;
       const html = `
         <div style="font-family: Arial, sans-serif; color: #1e293b;">
@@ -536,6 +546,7 @@ async function checkReajustesAndAlert() {
           <p><b>Índice configurado:</b> ${escapeHtml(indice)}</p>
           ${c.valor ? `<p><b>Valor atual:</b> R$ ${Number(c.valor).toLocaleString('pt-BR', { minimumFractionDigits: 2 })}</p>` : ''}
           <p>Providencie o cálculo e a negociação do reajuste contratual com antecedência.</p>
+          <p>Acesse o sistema pelo endereço: <a href="${escapeHtml(appUrl)}" style="color: #0284c7;">${escapeHtml(appUrl)}</a></p>
         </div>
       `;
 

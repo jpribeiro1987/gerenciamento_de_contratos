@@ -1,5 +1,5 @@
 const prisma = require('../prisma');
-const { sendEmail } = require('./emailService');
+const { sendEmail, getAppBaseUrl } = require('./emailService');
 const { ensureInitialEmailsSnapshot, resolveEmailsCobranca } = require('./cobrancaHelper');
 
 const MODULO_LABELS = {
@@ -36,24 +36,6 @@ function escapeHtml(str) {
     .replace(/>/g, '&gt;')
     .replace(/"/g, '&quot;')
     .replace(/'/g, '&#039;');
-}
-
-async function getAppBaseUrl(fallbackOrigin) {
-  try {
-    const cfg = await prisma.configuracao.findUnique({ where: { chave: 'APP_BASE_URL' } });
-    if (cfg?.valor && cfg.valor.trim()) {
-      return cfg.valor.trim().replace(/\/+$/, '');
-    }
-  } catch {
-    // ignore
-  }
-  if (process.env.APP_BASE_URL) {
-    return process.env.APP_BASE_URL.trim().replace(/\/+$/, '');
-  }
-  if (fallbackOrigin) {
-    return String(fallbackOrigin).trim().replace(/\/+$/, '');
-  }
-  return 'http://localhost:5173';
 }
 
 async function getEntityInfo(entidadeTipo, entidadeId, existingSectorMap = null) {
@@ -201,7 +183,7 @@ async function enviarEmailCobrancaEsclarecimento(esclarecimento, tipoEnvio = 'CO
     return { success: false, error: errMsg, destinatarios: '' };
   }
 
-  const baseUrl = await getAppBaseUrl(fallbackOrigin);
+  const baseUrl = await getAppBaseUrl();
   const directLink = `${baseUrl}/?esclarecimentoId=${esclarecimento.id}`;
   const diasAberto = calcDiasEmAberto(esclarecimento.data_solicitacao);
   const anexos = safeParseJsonArray(esclarecimento.anexos_solicitacao);
@@ -341,7 +323,7 @@ async function enviarEmailEnvioAprovacaoAdmin(esclarecimento, entityInfo, fallba
       return { success: false, error: 'Nenhum e-mail de administrador encontrado.' };
     }
 
-    const baseUrl = await getAppBaseUrl(fallbackOrigin);
+    const baseUrl = await getAppBaseUrl();
     const directLink = `${baseUrl}/?esclarecimentoId=${esclarecimento.id}`;
     const anexosResp = safeParseJsonArray(esclarecimento.anexos_resposta);
     const dataRespFmt = esclarecimento.data_resposta
@@ -393,6 +375,9 @@ async function enviarEmailEnvioAprovacaoAdmin(esclarecimento, entityInfo, fallba
               Avaliar (Aprovar ou Reprovar) no Sistema
             </a>
           </div>
+          <p style="font-size: 12px; color: #6b7280; text-align: center; margin-top: 10px;">
+            Link direto: <a href="${escapeHtml(directLink)}" style="color: #2563eb;">${escapeHtml(directLink)}</a>
+          </p>
         </div>
       </div>
     `;
@@ -423,7 +408,7 @@ async function enviarEmailAprovacaoEsclarecimento(esclarecimento, entityInfo, fa
       return { success: false, error: 'Nenhum e-mail do gestor/setor configurado.' };
     }
 
-    const baseUrl = await getAppBaseUrl(fallbackOrigin);
+    const baseUrl = await getAppBaseUrl();
     const directLink = `${baseUrl}/?esclarecimentoId=${esclarecimento.id}`;
     const dataAprovFmt = esclarecimento.data_aprovacao
       ? new Date(esclarecimento.data_aprovacao).toLocaleString('pt-BR')
@@ -468,6 +453,9 @@ async function enviarEmailAprovacaoEsclarecimento(esclarecimento, entityInfo, fa
               Visualizar Histórico no Sistema
             </a>
           </div>
+          <p style="font-size: 12px; color: #6b7280; text-align: center; margin-top: 10px;">
+            Link direto: <a href="${escapeHtml(directLink)}" style="color: #10b981;">${escapeHtml(directLink)}</a>
+          </p>
         </div>
       </div>
     `;
@@ -508,7 +496,7 @@ async function enviarEmailReprovacaoEsclarecimento(esclarecimento, entityInfo, n
       return { success: false, error: errMsg, destinatarios: '' };
     }
 
-    const baseUrl = await getAppBaseUrl(fallbackOrigin);
+    const baseUrl = await getAppBaseUrl();
     const directLink = `${baseUrl}/?esclarecimentoId=${esclarecimento.id}`;
     const rodada = esclarecimento.total_rodadas || 2;
     const subject = `[Esclarecimento Reprovado — Nova Pendência (Rodada ${rodada})] ${entityInfo.moduloLabel}: ${entityInfo.nome}`;
@@ -558,6 +546,9 @@ async function enviarEmailReprovacaoEsclarecimento(esclarecimento, entityInfo, n
               Acessar Sistema e Responder Nova Pendência
             </a>
           </div>
+          <p style="font-size: 12px; color: #6b7280; text-align: center; margin-top: 10px;">
+            Link direto: <a href="${escapeHtml(directLink)}" style="color: #dc2626;">${escapeHtml(directLink)}</a>
+          </p>
         </div>
       </div>
     `;

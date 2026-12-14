@@ -1,7 +1,7 @@
 const express = require('express');
 const path = require('path');
 const multer = require('multer');
-const { sendEmail } = require('../services/emailService');
+const { sendEmail, getAppBaseUrl } = require('../services/emailService');
 const { ensureInitialEmailsSnapshot, resolveEmailsCobranca } = require('../services/cobrancaHelper');
 const { authenticateToken, requireRoles } = require('../middleware/auth');
 const { saveBufferToDisk, readAttachment, deleteAttachmentIfDisk, normalizeAttachmentPreview } = require('../services/fileStorageService');
@@ -302,9 +302,10 @@ router.post('/:id/alert-manual', requireRoles('ADMIN'), async (req, res) => {
 
     const configSubject = await prisma.configuracao.findUnique({ where: { chave: 'EMAIL_TEMPLATE_SUBJECT_DOC' } });
     const configBody = await prisma.configuracao.findUnique({ where: { chave: 'EMAIL_TEMPLATE_BODY_DOC' } });
+    const appUrl = `${await getAppBaseUrl()}/`;
 
     let subject = configSubject?.valor || `Alerta Manual: {{empresa}}`;
-    let html = configBody?.valor || `<p>Atenção ao Documento <b>{{empresa}}</b> (Setor: {{setor}}).</p><p>Vencimento previsto para o dia {{data_vencimento}}.</p>`;
+    let html = configBody?.valor || `<p>Atenção ao Documento <b>{{empresa}}</b> (Setor: {{setor}}).</p><p>Vencimento previsto para o dia {{data_vencimento}}.</p><p>Acesse o sistema pelo endereço <a href="${escapeHtml(appUrl)}">${escapeHtml(appUrl)}</a>.</p>`;
 
     const dataFormatada = doc.data_vigencia_fim 
       ? new Date(doc.data_vigencia_fim).toLocaleDateString('pt-BR', { timeZone: 'UTC' }) 
@@ -332,7 +333,8 @@ router.post('/:id/alert-manual', requireRoles('ADMIN'), async (req, res) => {
       .replace(/{{dias}}/g, diasAbs)
       .replace(/{{prazo_texto}}/g, prazoTexto)
       .replace(/{{data_vencimento}}/g, dataFormatada)
-            .replace(/{{status_vencimento}}/g, diffDays >= 0 ? 'VENCERÁ EM' : 'VENCEU HÁ');
+      .replace(/{{status_vencimento}}/g, diffDays >= 0 ? 'VENCERÁ EM' : 'VENCEU HÁ')
+      .replace(/{{link}}/g, appUrl);
 
     html = html
       .replace(/vencer[áa] em {{dias}} dias/gi, prazoTexto)
@@ -342,7 +344,8 @@ router.post('/:id/alert-manual', requireRoles('ADMIN'), async (req, res) => {
       .replace(/{{dias}}/g, diasAbs)
       .replace(/{{prazo_texto}}/g, prazoTexto)
       .replace(/{{data_vencimento}}/g, dataFormatada)
-            .replace(/{{status_vencimento}}/g, diffDays >= 0 ? 'VENCERÁ EM' : 'VENCEU HÁ');
+      .replace(/{{status_vencimento}}/g, diffDays >= 0 ? 'VENCERÁ EM' : 'VENCEU HÁ')
+      .replace(/{{link}}/g, escapeHtml(appUrl));
 
     const { success, error } = await sendEmail(uniqueEmails, subject, html);
 

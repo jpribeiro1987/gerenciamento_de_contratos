@@ -1,6 +1,32 @@
 const nodemailer = require('nodemailer');
 const prisma = require('../prisma');
 
+const DEFAULT_APP_BASE_URL = 'http://sg.hsa';
+
+function normalizeBaseUrl(rawUrl) {
+  if (!rawUrl || !String(rawUrl).trim()) return DEFAULT_APP_BASE_URL;
+  let trimmed = String(rawUrl).trim().replace(/\/+$/, '');
+  if (!/^https?:\/\//i.test(trimmed)) {
+    trimmed = `http://${trimmed}`;
+  }
+  return trimmed;
+}
+
+const getAppBaseUrl = async () => {
+  try {
+    const cfg = await prisma.configuracao.findUnique({ where: { chave: 'APP_BASE_URL' } });
+    if (cfg?.valor && cfg.valor.trim()) {
+      return normalizeBaseUrl(cfg.valor);
+    }
+  } catch {
+    // ignore
+  }
+  if (process.env.APP_BASE_URL && process.env.APP_BASE_URL.trim()) {
+    return normalizeBaseUrl(process.env.APP_BASE_URL);
+  }
+  return DEFAULT_APP_BASE_URL;
+};
+
 const sendEmail = async (to, subject, html, options = {}) => {
   // Buscar configs SMTP no banco de dados (ignorando o .env)
   const configs = await prisma.configuracao.findMany({
@@ -51,5 +77,8 @@ const sendEmail = async (to, subject, html, options = {}) => {
 };
 
 module.exports = {
+  DEFAULT_APP_BASE_URL,
+  normalizeBaseUrl,
+  getAppBaseUrl,
   sendEmail
 };
