@@ -4,6 +4,20 @@ import { GitBranch, CheckCircle2, Sparkles, Wrench, ShieldCheck, Plus, Trash2 } 
 
 const DEFAULT_RELEASES = [
   {
+    versao: 'v2.9.0',
+    data: '17/12/2026',
+    titulo: 'Módulo de Numeração Centralizada de Ofícios (com Anonimização) e Controle de Módulos para Administradores',
+    tipo: 'NOVO RECURSO',
+    itens: [
+      'Novo módulo "Ofícios" para reserva atômica e sequencial de numeração corporativa (ex.: OF-001/2026), com cards de KPI, próximo número previsto, filtros avançados, paginação e cópia rápida.',
+      'Suporte real a Ofícios Anonimizados (Zero Leakage no backend): usuários habilitados podem reservar ofícios sigilosos com mascaramento automático de destinatário, descrição, emissor, protocolo, anexo, busca textual anti-inferência, exportação Excel e sanitização na trilha de auditoria.',
+      'Imutabilidade sequencial garantida: ofícios não podem ser excluídos fisicamente, apenas cancelados logicamente com justificativa obrigatória preservando o número na sequência.',
+      'Anexos de ofícios salvos diretamente em disco (uploads/oficios/, incluídos automaticamente nos backups .zip) com bloqueio HTTP 403 para terceiros não autorizados.',
+      'Nova aba "Numeração de Ofícios" em Configurações (prefixo, dígitos, reinício anual, número inicial e ocultação de setor em ofícios sigilosos) com prévia dinâmica em tempo real.',
+      'Integração de Ofícios ao Dashboard (card resumo com atalho), Relatórios (impressão e exportação .xlsx mascarada) e controle granular de módulos permitidos para usuários ADMIN em Setores & Usuários.'
+    ]
+  },
+  {
     versao: 'v2.8.0',
     data: '10/12/2026',
     titulo: 'Evolução Completa do Módulo Elaboração e Revisão Contratual (Kanban, Jurídico Terceirizado, Comparativo e Modelos)',

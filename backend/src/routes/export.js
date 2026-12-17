@@ -2,8 +2,15 @@ const express = require('express');
 const ExcelJS = require('exceljs');
 const prisma = require('../prisma');
 const { authenticateToken } = require('../middleware/auth');
+const { userHasAdminModule, userCanAccessOficios } = require('../constants/modules');
 const { ensureInitialEmailsSnapshot, resolveEmailsCobranca } = require('../services/cobrancaHelper');
 const { logAudit } = require('../services/auditService');
+const {
+  getOficioConfig,
+  buildOficiosBaseWhere,
+  matchesSearchQuery,
+  maskOficioForUser
+} = require('../services/oficioService');
 
 const router = express.Router();
 router.use(authenticateToken);
@@ -46,6 +53,26 @@ router.get('/:modulo', async (req, res) => {
   try {
     const modulo = String(req.params.modulo || '').toLowerCase();
     const { setorId, status, search, tipo } = req.query;
+
+    const EXPORT_MODULE_ACCESS = {
+      contratos: ['relatorios', 'contratos'],
+      itts: ['relatorios', 'itts'],
+      documentos: ['relatorios', 'documentos'],
+      esclarecimentos: ['relatorios', 'esclarecimentos'],
+      revisoes: ['relatorios', 'revisao_contratual'],
+      'revisoes-sla': ['relatorios', 'revisao_contratual'],
+      oficios: ['relatorios', 'oficios']
+    };
+    if (modulo === 'oficios') {
+      if (!userCanAccessOficios(req.user)) {
+        return res.status(403).json({ error: 'Seu usuário não possui permissão para exportar o módulo de Ofícios.' });
+      }
+    } else {
+      const requiredMods = EXPORT_MODULE_ACCESS[modulo];
+      if (requiredMods && !userHasAdminModule(req.user, ...requiredMods)) {
+        return res.status(403).json({ error: 'Seu usuário não possui permissão para exportar este módulo.' });
+      }
+    }
 
     const workbook = new ExcelJS.Workbook();
     workbook.creator = 'Sistema de Gestão de Contratos e Documentos';
@@ -366,8 +393,70 @@ router.get('/:modulo', async (req, res) => {
         histReprov: 0,
         tempoMedio: tJur.length > 0 ? Number((tJur.reduce((a, b) => a + b, 0) / tJur.length).toFixed(2)) : 0
       });
+    } else if (modulo === 'oficios') {
+      const { ano, q, somenteMeus, tipoSigilo, dataInicio, dataFim } = req.query;
+      const searchTerm = String(q || search || '').trim();
+      const config = await getOficioConfig();
+      const where = buildOficiosBaseWhere({
+        ano,
+        status,
+        setorId,
+        somenteMeus,
+        tipoSigilo,
+        dataInicio,
+        dataFim,
+        user: req.user,
+        config
+      });
+
+      const sheet = workbook.addWorksheet('Ofícios');
+      sheet.columns = [
+        { header: 'Número', key: 'numero', width: 18 },
+        { header: 'Data Emissão', key: 'dataEmissao', width: 14 },
+        { header: 'Setor', key: 'setor', width: 22 },
+        { header: 'Destinatário', key: 'destinatario', width: 32 },
+        { header: 'Descrição', key: 'descricao', width: 44 },
+        { header: 'Status', key: 'status', width: 14 },
+        { header: 'Sigilo', key: 'sigilo', width: 16 },
+        { header: 'Emissor', key: 'emissor', width: 24 },
+        { header: 'Data Envio', key: 'dataEnvio', width: 14 },
+        { header: 'Protocolo Externo', key: 'protocoloExterno', width: 22 },
+        { header: 'Motivo Cancelamento', key: 'motivoCancelamento', width: 34 }
+      ];
+      styleHeaderRow(sheet);
+
+      const rawRows = await prisma.oficio.findMany({
+        where,
+        include: {
+          setor: { select: { id: true, nome: true } },
+          criadoPor: { select: { id: true, nome: true, email: true } },
+          canceladoPor: { select: { id: true, nome: true, email: true } }
+        },
+        orderBy: [{ ano: 'desc' }, { numero: 'desc' }]
+      });
+
+      const filtered = searchTerm
+        ? rawRows.filter(item => matchesSearchQuery(item, searchTerm, req.user))
+        : rawRows;
+
+      for (const raw of filtered) {
+        const masked = maskOficioForUser(raw, req.user, config);
+        sheet.addRow({
+          numero: masked.numeroFormatado,
+          dataEmissao: fmtDate(masked.dataEmissao),
+          setor: masked.setor?.nome || '-',
+          destinatario: masked.destinatario,
+          descricao: masked.descricao,
+          status: masked.status,
+          sigilo: masked.anonimizado ? 'Anonimizado' : 'Comum',
+          emissor: masked.criadoPor?.nome || '-',
+          dataEnvio: fmtDate(masked.dataEnvio),
+          protocoloExterno: masked.protocoloExterno || '',
+          motivoCancelamento: masked.motivoCancelamento || ''
+        });
+      }
     } else {
-      return res.status(400).json({ error: 'Módulo inválido para exportação. Use: contratos, itts, documentos, auditoria, revisoes ou revisoes-sla.' });
+      return res.status(400).json({ error: 'Módulo inválido para exportação. Use: contratos, itts, documentos, auditoria, revisoes, revisoes-sla ou oficios.' });
     }
 
     await logAudit({

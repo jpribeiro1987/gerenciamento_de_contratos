@@ -11,8 +11,9 @@ async function addColumnIfNotExists(tableName, columnName, columnDef) {
 
 async function ensureImprovementsSchema() {
   try {
-    // 1. Troca de senha obrigatória no primeiro acesso / reset
+    // 1. Troca de senha obrigatória no primeiro acesso / reset e módulos permitidos para ADMIN
     await addColumnIfNotExists('Usuario', 'precisa_trocar_senha', 'BOOLEAN NOT NULL DEFAULT false');
+    await addColumnIfNotExists('Usuario', 'modulos_permitidos', 'TEXT');
 
     // 2. Inteligência de reajuste de contratos
     await addColumnIfNotExists('Contrato', 'indice_reajuste', 'TEXT');

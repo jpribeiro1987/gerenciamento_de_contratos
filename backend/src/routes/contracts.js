@@ -3,14 +3,19 @@ const path = require('path');
 const multer = require('multer');
 const { sendEmail, getAppBaseUrl } = require('../services/emailService');
 const { ensureInitialEmailsSnapshot, resolveEmailsCobranca } = require('../services/cobrancaHelper');
-const { authenticateToken, requireRoles } = require('../middleware/auth');
+const { authenticateToken, requireRoles, requireAdminModules } = require('../middleware/auth');
 const { saveBufferToDisk, readAttachment, deleteAttachmentIfDisk, normalizeAttachmentPreview } = require('../services/fileStorageService');
 const { logAudit } = require('../services/auditService');
 
 const router = express.Router();
 const prisma = require('../prisma');
 
-router.use(authenticateToken);
+router.use(authenticateToken, (req, res, next) => {
+  const allowed = req.method === 'GET'
+    ? ['contratos', 'dashboard', 'calendario', 'relatorios', 'revisao_contratual', 'esclarecimentos']
+    : ['contratos'];
+  return requireAdminModules(...allowed)(req, res, next);
+});
 
 const ALLOWED_DOC_MIMES = new Set([
   'application/pdf',

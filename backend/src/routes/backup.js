@@ -7,10 +7,11 @@ const multer = require('multer');
 const AdmZip = require('adm-zip');
 const prisma = require('../prisma');
 const ittsRouter = require('./itts');
-const { authenticateToken, requireRoles } = require('../middleware/auth');
+const { authenticateToken, requireRoles, requireAdminModules } = require('../middleware/auth');
 const { ensureEsclarecimentosSchema } = require('../services/esclarecimentoMigration');
 const { ensureRevisaoContratualSchema } = require('../services/revisaoContratualMigration');
 const { ensureImprovementsSchema } = require('../services/improvementsMigration');
+const { ensureOficiosSchema } = require('../services/oficioMigration');
 const { getStorageStats, migrateBase64AttachmentsToDisk } = require('../services/fileStorageService');
 const { getAutoBackupSettings, listAutoBackups, resolveAutoBackupPath, runAutomaticBackup } = require('../services/autoBackupService');
 const { logAudit } = require('../services/auditService');
@@ -18,7 +19,7 @@ const { logAudit } = require('../services/auditService');
 const router = express.Router();
 
 // Somente ADMIN pode gerar ou restaurar backups
-router.use(authenticateToken, requireRoles('ADMIN'));
+router.use(authenticateToken, requireRoles('ADMIN'), requireAdminModules('configuracoes'));
 
 const TEMP_UPLOADS_DIR = path.resolve(__dirname, '../../temp_uploads');
 fs.mkdirSync(TEMP_UPLOADS_DIR, { recursive: true });
@@ -214,6 +215,7 @@ router.post('/restore', (req, res, next) => {
     await ensureEsclarecimentosSchema();
     await ensureRevisaoContratualSchema();
     await ensureImprovementsSchema();
+    await ensureOficiosSchema();
     if (typeof ittsRouter.consolidateIttAttachments === 'function') {
       await ittsRouter.consolidateIttAttachments();
     }

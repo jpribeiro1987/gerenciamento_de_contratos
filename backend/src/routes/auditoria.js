@@ -1,9 +1,9 @@
 const express = require('express');
 const router = express.Router();
 const prisma = require('../prisma');
-const { authenticateToken, requireRoles } = require('../middleware/auth');
+const { authenticateToken, requireRoles, requireAdminModules } = require('../middleware/auth');
 
-router.use(authenticateToken, requireRoles('ADMIN'));
+router.use(authenticateToken, requireRoles('ADMIN'), requireAdminModules('configuracoes'));
 
 // GET /api/auditoria — Listagem paginada e filtrável de logs de auditoria
 router.get('/', async (req, res) => {

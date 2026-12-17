@@ -75,6 +75,15 @@ const Manual = () => {
           - <b>Armazenamento de Anexos em Disco:</b> Novos anexos são gravados diretamente no disco (<code>uploads/</code>), mantendo o banco SQLite leve. Em <b>Configurações → Armazenamento de Anexos</b>, o Administrador pode migrar com segurança os anexos Base64 legados para o disco e compactar o <code>dev.db</code>.
         </p>
 
+        <h3 style={{ fontSize: '1.2rem', fontWeight: 600, marginTop: '16px', color: 'var(--text-main)' }}>8. Numeração Centralizada de Ofícios e Anonimização (Sigilo)</h3>
+        <p>
+          O módulo <b>Ofícios</b> centraliza a geração atômica e sequencial de numeração oficial (ex.: <code>OF-001/2026</code>), evitando duplicidades e mantendo histórico auditável:<br/>
+          - <b>Reserva de Numeração:</b> Ao reservar um número, informe o setor solicitante, o destinatário ("para onde será o ofício") e uma breve descrição. O número gerado é exibido em destaque com atalho para cópia rápida e envio de anexo (<code>PDF</code>, <code>DOC</code> ou <code>DOCX</code>).<br/>
+          - <b>Emissão e Cancelamento Lógico:</b> O ofício nasce como <b>RESERVADO</b> e pode ser atualizado para <b>EMITIDO</b> com data de envio e protocolo externo. Por integridade sequencial, ofícios <b>nunca são excluídos fisicamente</b> — apenas cancelados logicamente mediante justificativa obrigatória.<br/>
+          - <b>Ofícios Anonimizados (Sigilosos):</b> Usuários habilitados em <b>Setores & Usuários</b> podem gerar ofícios anonimizados. O número continua reservado na sequência oficial, mas destinatário, descrição, observações, emissor, anexo e detalhes da auditoria permanecem ocultos para terceiros em telas, buscas, downloads e exportações Excel.<br/>
+          - <b>Parâmetros:</b> Em <b>Configurações → Numeração de Ofícios</b>, o Administrador pode personalizar prefixo, quantidade de dígitos, número inicial, reinício anual e ocultação do setor em ofícios sigilosos.
+        </p>
+
       </section>
 
       <section className="glass-card" style={{ display: 'flex', flexDirection: 'column', gap: '8px', borderLeft: '4px solid var(--primary)', marginTop: '8px' }}>

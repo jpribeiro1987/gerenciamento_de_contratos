@@ -8,6 +8,7 @@ import ModalHistoricoEsclarecimentos from './components/ModalHistoricoEsclarecim
 import ModalAvaliarEsclarecimento from './components/ModalAvaliarEsclarecimento';
 import ModalDetalheRevisaoContratual from './components/ModalDetalheRevisaoContratual';
 import ModalAlterarSenha from './components/ModalAlterarSenha';
+import { hasModuleAccess, getFirstAllowedTab } from './constants/modules';
 import './index.css';
 
 // Code-splitting sob demanda para reduzir o bundle inicial
@@ -17,6 +18,7 @@ const Contratos = lazy(() => import('./pages/Contratos'));
 const RevisaoContratual = lazy(() => import('./pages/RevisaoContratual'));
 const Itts = lazy(() => import('./pages/Itts'));
 const Documentos = lazy(() => import('./pages/Documentos'));
+const Oficios = lazy(() => import('./pages/Oficios'));
 const SetoresUsuarios = lazy(() => import('./pages/SetoresUsuarios'));
 const Configuracoes = lazy(() => import('./pages/Configuracoes'));
 const Relatorios = lazy(() => import('./pages/Relatorios'));
@@ -92,18 +94,40 @@ function App() {
       }
     );
 
+    const handleRefreshProfile = () => {
+      axios.get('/api/auth/me')
+        .then((res) => {
+          if (res.data?.user) {
+            setUser(res.data.user);
+            localStorage.setItem('user', JSON.stringify(res.data.user));
+          }
+        })
+        .catch(() => {});
+    };
+    window.addEventListener('user-profile-updated', handleRefreshProfile);
+
     return () => {
       axios.interceptors.response.eject(respInterceptor);
+      window.removeEventListener('user-profile-updated', handleRefreshProfile);
     };
   }, []);
 
   const handleLoginSuccess = (userData) => {
     setUser(userData);
+    setActiveTab(getFirstAllowedTab(userData));
   };
+
+  // Garante que a aba ativa seja sempre um módulo permitido para o usuário atual
+  useEffect(() => {
+    if (!user) return;
+    if (!hasModuleAccess(user, activeTab)) {
+      setActiveTab(getFirstAllowedTab(user));
+    }
+  }, [user, activeTab]);
 
   // Atualiza contador de esclarecimentos aguardando aprovação para o Admin
   useEffect(() => {
-    if (!user || user.perfil !== 'ADMIN') {
+    if (!user || user.perfil !== 'ADMIN' || !hasModuleAccess(user, 'esclarecimentos')) {
       setAwaitingApprovalCount(0);
       return;
     }
@@ -133,7 +157,9 @@ function App() {
     const revEtapa = params.get('etapa');
 
     if (revId) {
-      setDeepLinkRevisao({ id: parseInt(revId, 10), tab: revEtapa || null });
+      if (hasModuleAccess(user, 'revisao_contratual')) {
+        setDeepLinkRevisao({ id: parseInt(revId, 10), tab: revEtapa || null });
+      }
       params.delete('revisaoId');
       params.delete('etapa');
       const cleanUrl = window.location.pathname + (params.toString() ? `?${params.toString()}` : '');
@@ -142,6 +168,13 @@ function App() {
     }
 
     if (!escId) return;
+
+    if (!hasModuleAccess(user, 'esclarecimentos')) {
+      params.delete('esclarecimentoId');
+      const cleanUrl = window.location.pathname + (params.toString() ? `?${params.toString()}` : '');
+      window.history.replaceState({}, '', cleanUrl);
+      return;
+    }
 
     axios.get(`/api/esclarecimentos/${escId}`)
       .then((res) => {
@@ -195,6 +228,7 @@ function App() {
   const userRole = user.perfil;
   const userSector = user.setores && user.setores.length > 0 ? user.setores[0].id : null;
   const userSetores = (user.setores || []).map(s => s.id);
+  const canAccess = (moduleId) => hasModuleAccess(user, moduleId);
 
   return (
     <div className={`app-container ${theme}`}>
@@ -202,6 +236,7 @@ function App() {
         activeTab={activeTab}
         setActiveTab={setActiveTab}
         userRole={userRole}
+        allowedModules={user.modulos_permitidos}
         onLogout={handleLogout}
         onOpenChangePassword={() => setShowChangePassword(true)}
         theme={theme}
@@ -212,19 +247,29 @@ function App() {
       />
       <main className="main-content">
         <Suspense fallback={<div style={{ padding: '40px', textAlign: 'center', color: 'var(--text-muted)' }}>Carregando módulo...</div>}>
-          {activeTab === 'dashboard' && <Dashboard userRole={userRole} userSector={userSector} />}
-          {activeTab === 'calendario' && <Calendario userRole={userRole} userSector={userSector} />}
-          {activeTab === 'configuracoes' && <Configuracoes userRole={userRole} />}
-          {activeTab === 'contratos' && <Contratos userRole={userRole} userSector={userSector} />}
-          {activeTab === 'revisao_contratual' && <RevisaoContratual userRole={userRole} userSetores={userSetores} />}
-          {activeTab === 'itts' && <Itts userRole={userRole} userSector={userSector} />}
-          {activeTab === 'documentos' && <Documentos userRole={userRole} userSector={userSector} />}
-          {activeTab === 'setores' && <SetoresUsuarios />}
-          {activeTab === 'relatorios' && <Relatorios userRole={userRole} userSector={userSector} />}
-          {activeTab === 'esclarecimentos' && (userRole === 'ADMIN' || userRole === 'GESTOR') && (
+          {activeTab === 'dashboard' && canAccess('dashboard') && (
+            <Dashboard
+              userRole={userRole}
+              userSector={userSector}
+              canAccessOficios={canAccess('oficios')}
+              onNavigate={setActiveTab}
+            />
+          )}
+          {activeTab === 'calendario' && canAccess('calendario') && <Calendario userRole={userRole} userSector={userSector} />}
+          {activeTab === 'configuracoes' && canAccess('configuracoes') && <Configuracoes userRole={userRole} />}
+          {activeTab === 'contratos' && canAccess('contratos') && <Contratos userRole={userRole} userSector={userSector} />}
+          {activeTab === 'revisao_contratual' && canAccess('revisao_contratual') && <RevisaoContratual userRole={userRole} userSetores={userSetores} />}
+          {activeTab === 'itts' && canAccess('itts') && <Itts userRole={userRole} userSector={userSector} />}
+          {activeTab === 'documentos' && canAccess('documentos') && <Documentos userRole={userRole} userSector={userSector} />}
+          {activeTab === 'oficios' && canAccess('oficios') && <Oficios user={user} />}
+          {activeTab === 'setores' && canAccess('setores') && <SetoresUsuarios />}
+          {activeTab === 'relatorios' && canAccess('relatorios') && (
+            <Relatorios userRole={userRole} userSector={userSector} canAccessOficios={canAccess('oficios')} />
+          )}
+          {activeTab === 'esclarecimentos' && canAccess('esclarecimentos') && (
             <RelatorioEsclarecimentos userRole={userRole} />
           )}
-          {activeTab === 'sobre_sistema' && <SobreSistema userRole={userRole} />}
+          {activeTab === 'sobre_sistema' && canAccess('sobre_sistema') && <SobreSistema userRole={userRole} />}
         </Suspense>
       </main>
 

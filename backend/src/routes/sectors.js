@@ -2,7 +2,7 @@ const express = require('express');
 const router = express.Router();
 
 const prisma = require('../prisma');
-const { authenticateToken, requireRoles } = require('../middleware/auth');
+const { authenticateToken, requireRoles, requireAdminModules } = require('../middleware/auth');
 const { logAudit } = require('../services/auditService');
 
 router.use(authenticateToken);
@@ -19,7 +19,7 @@ router.get('/', async (req, res) => {
   }
 });
 
-router.post('/', requireRoles('ADMIN'), async (req, res) => {
+router.post('/', requireRoles('ADMIN'), requireAdminModules('setores'), async (req, res) => {
   try {
     const nome = String(req.body?.nome || '').trim();
     const emails_cobranca = req.body?.emails_cobranca ? String(req.body.emails_cobranca).trim() : null;
@@ -32,7 +32,7 @@ router.post('/', requireRoles('ADMIN'), async (req, res) => {
   }
 });
 
-router.put('/:id', requireRoles('ADMIN'), async (req, res) => {
+router.put('/:id', requireRoles('ADMIN'), requireAdminModules('setores'), async (req, res) => {
   try {
     const parsedId = parseInt(req.params.id, 10);
     if (Number.isNaN(parsedId)) return res.status(400).json({ error: 'ID inválido.' });
@@ -48,7 +48,7 @@ router.put('/:id', requireRoles('ADMIN'), async (req, res) => {
   }
 });
 
-router.delete('/:id', requireRoles('ADMIN'), async (req, res) => {
+router.delete('/:id', requireRoles('ADMIN'), requireAdminModules('setores'), async (req, res) => {
   try {
     const parsedId = parseInt(req.params.id, 10);
     if (Number.isNaN(parsedId)) return res.status(400).json({ error: 'ID inválido.' });

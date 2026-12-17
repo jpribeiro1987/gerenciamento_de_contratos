@@ -18,16 +18,23 @@ model Setor {
   itts             Itt[]
   documentos       Documento[]
   usuarios         Usuario[]   @relation("UsuarioSetor")
+  oficios          Oficio[]
 }
 
 model Usuario {
-  id                   Int      @id @default(autoincrement())
-  nome                 String
-  email                String   @unique
-  senha                String   @default("$2b$10$HRQ8qYxTuNqFuHOi1DFKUe6VxXzS/gWXKs4wMRDu/s9wYn0sbYpN2") // mudar123
-  perfil               String   @default("GESTOR") // ADMIN, GESTOR, LEITURA
-  precisa_trocar_senha Boolean  @default(false)
-  setores              Setor[]  @relation("UsuarioSetor")
+  id                         Int      @id @default(autoincrement())
+  nome                       String
+  email                      String   @unique
+  senha                      String   @default("$2b$10$HRQ8qYxTuNqFuHOi1DFKUe6VxXzS/gWXKs4wMRDu/s9wYn0sbYpN2") // mudar123
+  perfil                     String   @default("GESTOR") // ADMIN, GESTOR, LEITURA
+  precisa_trocar_senha       Boolean  @default(false)
+  modulos_permitidos         String?  // JSON array de módulos permitidos para ADMIN (null = acesso total)
+  podeAcessarOficios         Boolean  @default(false)
+  podeGerarOficioAnonimizado Boolean  @default(false)
+  podeVerOficiosAnonimizados Boolean  @default(false)
+  setores                    Setor[]  @relation("UsuarioSetor")
+  oficiosCriados             Oficio[] @relation("OficioCriador")
+  oficiosCancelados          Oficio[] @relation("OficioCancelador")
 }
 
 model Contrato {
@@ -333,4 +340,52 @@ model AuditLog {
   @@index([criado_em])
   @@index([usuario_id])
   @@map("audit_logs")
+}
+
+model OficioSequencia {
+  id           Int      @id @default(autoincrement())
+  ano          Int      @unique // Ano civil (ex: 2026) ou 0 se reinício anual estiver desativado
+  ultimoNumero Int      @default(0)
+  updatedAt    DateTime @updatedAt
+}
+
+model Oficio {
+  id                 Int       @id @default(autoincrement())
+  numero             Int
+  ano                Int
+  numeroFormatado    String    @unique // Ex.: "OF-001/2026"
+  destinatario       String
+  descricao          String
+  observacoes        String?
+  status             String    @default("RESERVADO") // RESERVADO | EMITIDO | CANCELADO
+  anonimizado        Boolean   @default(false)
+
+  dataEmissao        DateTime  @default(now())
+  dataEnvio          DateTime?
+  protocoloExterno   String?
+
+  // Anexo em disco (uploads/oficios/...) - compatível com backup .zip existente
+  anexoNome          String?
+  anexoPath          String?
+  anexoMime          String?
+  anexoTamanho       Int?
+
+  // Cancelamento lógico (exclusão física proibida)
+  canceladoEm        DateTime?
+  canceladoPorId     Int?
+  canceladoPor       Usuario?  @relation("OficioCancelador", fields: [canceladoPorId], references: [id])
+  motivoCancelamento String?
+
+  setorId            Int
+  setor              Setor     @relation(fields: [setorId], references: [id])
+  criadoPorId        Int
+  criadoPor          Usuario   @relation("OficioCriador", fields: [criadoPorId], references: [id])
+
+  createdAt          DateTime  @default(now())
+  updatedAt          DateTime  @updatedAt
+
+  @@unique([ano, numero])
+  @@index([ano, status])
+  @@index([setorId])
+  @@index([criadoPorId])
 }

@@ -5,7 +5,7 @@ const fs = require('fs');
 const crypto = require('crypto');
 
 const prisma = require('../prisma');
-const { authenticateToken, requireRoles } = require('../middleware/auth');
+const { authenticateToken, requireRoles, requireAdminModules } = require('../middleware/auth');
 const { saveBufferToDisk } = require('../services/fileStorageService');
 const { logAudit } = require('../services/auditService');
 const {
@@ -250,7 +250,15 @@ async function generateNextNumeroProcesso(tipoProcesso = 'ELABORACAO') {
   }
 }
 
-router.use(authenticateToken);
+router.use(authenticateToken, (req, res, next) => {
+  if (req.path === '/checklists-config') {
+    return requireAdminModules('revisao_contratual', 'configuracoes')(req, res, next);
+  }
+  if (req.method === 'GET') {
+    return requireAdminModules('revisao_contratual', 'calendario', 'relatorios', 'contratos')(req, res, next);
+  }
+  return requireAdminModules('revisao_contratual')(req, res, next);
+});
 
 // Download/visualização de anexo (autenticado)
 router.get('/anexo/:filename', (req, res) => {

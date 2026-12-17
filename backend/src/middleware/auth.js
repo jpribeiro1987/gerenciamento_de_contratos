@@ -1,6 +1,7 @@
 const crypto = require('crypto');
 const jwt = require('jsonwebtoken');
 const prisma = require('../prisma');
+const { parseAllowedModules, userHasAdminModule } = require('../constants/modules');
 
 let resolvedJwtSecret = (process.env.JWT_SECRET || '').trim();
 const WEAK_SECRETS = new Set([
@@ -42,12 +43,21 @@ async function authenticateToken(req, res, next) {
       return res.status(401).json({ error: 'Usuário não encontrado ou sessão inválida.' });
     }
 
+    const parsedAdminMods = dbUser.perfil === 'ADMIN' ? parseAllowedModules(dbUser.modulos_permitidos) : null;
+    const canAccessOficios = dbUser.perfil === 'ADMIN'
+      ? (parsedAdminMods === null || parsedAdminMods.includes('oficios'))
+      : (dbUser.perfil === 'GESTOR' ? Boolean(dbUser.podeAcessarOficios) : true);
+
     req.user = {
       id: dbUser.id,
       nome: dbUser.nome,
       email: dbUser.email,
       perfil: dbUser.perfil,
       precisa_trocar_senha: Boolean(dbUser.precisa_trocar_senha),
+      modulos_permitidos: parsedAdminMods,
+      podeAcessarOficios: canAccessOficios,
+      podeGerarOficioAnonimizado: canAccessOficios && Boolean(dbUser.podeGerarOficioAnonimizado),
+      podeVerOficiosAnonimizados: canAccessOficios && Boolean(dbUser.podeVerOficiosAnonimizados),
       setores: dbUser.setores.map(s => s.id),
       setoresDetalhes: dbUser.setores
     };
@@ -70,8 +80,21 @@ function requireRoles(...roles) {
   };
 }
 
+function requireAdminModules(...moduleIds) {
+  return (req, res, next) => {
+    if (!req.user) {
+      return res.status(401).json({ error: 'Não autenticado.' });
+    }
+    if (!userHasAdminModule(req.user, ...moduleIds)) {
+      return res.status(403).json({ error: 'Seu usuário não possui permissão para acessar este módulo.' });
+    }
+    next();
+  };
+}
+
 module.exports = {
   JWT_SECRET,
   authenticateToken,
-  requireRoles
+  requireRoles,
+  requireAdminModules
 };

@@ -45,6 +45,7 @@ const esclarecimentosRoutes = require('./routes/esclarecimentos');
 const revisoesContratuaisRoutes = require('./routes/revisoesContratuais');
 const auditoriaRoutes = require('./routes/auditoria');
 const exportRoutes = require('./routes/export');
+const oficiosRoutes = require('./routes/oficios');
 
 app.use('/api/auth', authRoutes);
 app.use('/api/setores', sectorsRoutes);
@@ -59,6 +60,7 @@ app.use('/api/esclarecimentos', esclarecimentosRoutes);
 app.use('/api/revisoes-contratuais', revisoesContratuaisRoutes);
 app.use('/api/auditoria', auditoriaRoutes);
 app.use('/api/export', exportRoutes);
+app.use('/api/oficios', oficiosRoutes);
 
 // Simple healthcheck
 app.get('/health', (req, res) => res.json({ status: 'ok' }));
@@ -80,12 +82,14 @@ const { initJobs } = require('./services/alertJob');
 const { ensureEsclarecimentosSchema } = require('./services/esclarecimentoMigration');
 const { ensureRevisaoContratualSchema } = require('./services/revisaoContratualMigration');
 const { ensureImprovementsSchema } = require('./services/improvementsMigration');
+const { ensureOficiosSchema } = require('./services/oficioMigration');
 const PORT = process.env.PORT || 3000;
 
 Promise.resolve()
   .then(() => ensureEsclarecimentosSchema())
   .then(() => ensureRevisaoContratualSchema())
   .then(() => ensureImprovementsSchema())
+  .then(() => ensureOficiosSchema())
   .then(() => ittsRouter.consolidateIttAttachments())
   .then(() => initJobs())
   .then(() => {

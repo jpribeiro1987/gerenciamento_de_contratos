@@ -7,6 +7,7 @@ const prisma = require('../prisma');
 const { JWT_SECRET, authenticateToken } = require('../middleware/auth');
 const { createRateLimiter } = require('../middleware/security');
 const { logAudit } = require('../services/auditService');
+const { parseAllowedModules } = require('../constants/modules');
 
 const loginLimiter = createRateLimiter({
   windowMs: 15 * 60 * 1000, // 15 minutos
@@ -57,6 +58,11 @@ router.post('/login', loginLimiter, async (req, res) => {
 
     await logAudit({ req, usuario: user, acao: 'LOGIN', entidade: 'AUTH', entidadeId: user.id, resumo: `Login realizado por ${user.nome} (${user.perfil})` });
 
+    const parsedAdminMods = user.perfil === 'ADMIN' ? parseAllowedModules(user.modulos_permitidos) : null;
+    const canAccessOficios = user.perfil === 'ADMIN'
+      ? (parsedAdminMods === null || parsedAdminMods.includes('oficios'))
+      : (user.perfil === 'GESTOR' ? Boolean(user.podeAcessarOficios) : true);
+
     res.json({
       token,
       user: {
@@ -65,6 +71,10 @@ router.post('/login', loginLimiter, async (req, res) => {
         email: user.email,
         perfil: user.perfil,
         precisa_trocar_senha: Boolean(user.precisa_trocar_senha),
+        modulos_permitidos: parsedAdminMods,
+        podeAcessarOficios: canAccessOficios,
+        podeGerarOficioAnonimizado: canAccessOficios && Boolean(user.podeGerarOficioAnonimizado),
+        podeVerOficiosAnonimizados: canAccessOficios && Boolean(user.podeVerOficiosAnonimizados),
         setores: user.setores
       }
     });
@@ -83,6 +93,10 @@ router.get('/me', authenticateToken, (req, res) => {
       email: req.user.email,
       perfil: req.user.perfil,
       precisa_trocar_senha: Boolean(req.user.precisa_trocar_senha),
+      modulos_permitidos: req.user.modulos_permitidos,
+      podeAcessarOficios: Boolean(req.user.podeAcessarOficios),
+      podeGerarOficioAnonimizado: Boolean(req.user.podeGerarOficioAnonimizado),
+      podeVerOficiosAnonimizados: Boolean(req.user.podeVerOficiosAnonimizados),
       setores: req.user.setoresDetalhes
     }
   });

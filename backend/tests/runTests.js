@@ -36,11 +36,13 @@ async function runTests() {
   const { ensureEsclarecimentosSchema } = require('../src/services/esclarecimentoMigration');
   const { ensureRevisaoContratualSchema } = require('../src/services/revisaoContratualMigration');
   const { ensureImprovementsSchema } = require('../src/services/improvementsMigration');
+  const { ensureOficiosSchema } = require('../src/services/oficioMigration');
   const { saveBufferToDisk, readAttachment, deleteAttachmentIfDisk } = require('../src/services/fileStorageService');
 
   await ensureEsclarecimentosSchema();
   await ensureRevisaoContratualSchema();
   await ensureImprovementsSchema();
+  await ensureOficiosSchema();
 
   // Seed de teste isolado
   const setorA = await prisma.setor.create({ data: { nome: 'Setor Teste A', emails_cobranca: 'setora@teste.local' } });
@@ -73,6 +75,7 @@ async function runTests() {
   app.use('/api/revisoes-contratuais', require('../src/routes/revisoesContratuais'));
   app.use('/api/auditoria', require('../src/routes/auditoria'));
   app.use('/api/export', require('../src/routes/export'));
+  app.use('/api/oficios', require('../src/routes/oficios'));
   app.get('/health', (req, res) => res.json({ status: 'ok' }));
   app.use((err, req, res, next) => {
     if (!err) return next();
@@ -497,6 +500,430 @@ async function runTests() {
       } finally {
         if (prevEnv !== undefined) process.env.APP_BASE_URL = prevEnv;
       }
+    });
+
+    await test('16. Controle de módulos permitidos para usuários ADMIN', async () => {
+      // Rejeita ADMIN com lista de módulos vazia
+      const rEmpty = await fetch(`${baseUrl}/api/usuarios`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${adminToken}` },
+        body: JSON.stringify({
+          nome: 'Admin Sem Modulo',
+          email: 'admin.vazio@teste.local',
+          perfil: 'ADMIN',
+          senha: 'senha123',
+          modulos_permitidos: []
+        })
+      });
+      assert.strictEqual(rEmpty.status, 400);
+
+      // Cria ADMIN restrito apenas aos módulos itts e documentos
+      const rCreate = await fetch(`${baseUrl}/api/usuarios`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${adminToken}` },
+        body: JSON.stringify({
+          nome: 'Admin ITTs',
+          email: 'admin.itts@teste.local',
+          perfil: 'ADMIN',
+          senha: 'senha123',
+          precisa_trocar_senha: false,
+          modulos_permitidos: ['itts', 'documentos']
+        })
+      });
+      assert.strictEqual(rCreate.status, 201);
+      const restrictedAdmin = await rCreate.json();
+      assert.deepStrictEqual(restrictedAdmin.modulos_permitidos, ['itts', 'documentos']);
+
+      // Login e /api/auth/me retornam modulos_permitidos
+      const rLogin = await fetch(`${baseUrl}/api/auth/login`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ email: 'admin.itts@teste.local', senha: 'senha123' })
+      });
+      assert.strictEqual(rLogin.status, 200);
+      const dLogin = await rLogin.json();
+      assert.deepStrictEqual(dLogin.user.modulos_permitidos, ['itts', 'documentos']);
+      const restrictedToken = dLogin.token;
+
+      const rMe = await fetch(`${baseUrl}/api/auth/me`, {
+        headers: { Authorization: `Bearer ${restrictedToken}` }
+      });
+      assert.strictEqual(rMe.status, 200);
+      assert.deepStrictEqual((await rMe.json()).user.modulos_permitidos, ['itts', 'documentos']);
+
+      // Pode acessar módulos permitidos (ITTs e Documentos)
+      const rItts = await fetch(`${baseUrl}/api/itts`, {
+        headers: { Authorization: `Bearer ${restrictedToken}` }
+      });
+      assert.strictEqual(rItts.status, 200);
+
+      const rDocs = await fetch(`${baseUrl}/api/documentos`, {
+        headers: { Authorization: `Bearer ${restrictedToken}` }
+      });
+      assert.strictEqual(rDocs.status, 200);
+
+      // Bloqueado (403) nos módulos não permitidos
+      for (const ep of ['/api/usuarios', '/api/contratos', '/api/auditoria', '/api/backup/auto-list', '/api/config/smtp', '/api/export/contratos']) {
+        const r = await fetch(`${baseUrl}${ep}`, {
+          headers: { Authorization: `Bearer ${restrictedToken}` }
+        });
+        assert.strictEqual(r.status, 403, `Esperava 403 em ${ep} para ADMIN restrito, recebeu ${r.status}`);
+      }
+
+      // Admin não pode remover o próprio módulo 'setores'
+      const rSelfLock = await fetch(`${baseUrl}/api/usuarios/${admin.id}`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${adminToken}` },
+        body: JSON.stringify({
+          nome: admin.nome,
+          email: admin.email,
+          perfil: 'ADMIN',
+          modulos_permitidos: ['dashboard', 'contratos']
+        })
+      });
+      assert.strictEqual(rSelfLock.status, 400);
+
+      // Selecionar todos os módulos normaliza para null (acesso total)
+      const { ALL_ADMIN_MODULE_IDS } = require('../src/constants/modules');
+      const rPromote = await fetch(`${baseUrl}/api/usuarios/${restrictedAdmin.id}`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${adminToken}` },
+        body: JSON.stringify({
+          nome: restrictedAdmin.nome,
+          email: restrictedAdmin.email,
+          perfil: 'ADMIN',
+          modulos_permitidos: ALL_ADMIN_MODULE_IDS
+        })
+      });
+      assert.strictEqual(rPromote.status, 200);
+      assert.strictEqual((await rPromote.json()).modulos_permitidos, null);
+
+      const rNowAllowed = await fetch(`${baseUrl}/api/usuarios`, {
+        headers: { Authorization: `Bearer ${restrictedToken}` }
+      });
+      assert.strictEqual(rNowAllowed.status, 200);
+
+      // Limpeza do usuário de teste
+      const rDel = await fetch(`${baseUrl}/api/usuarios/${restrictedAdmin.id}`, {
+        method: 'DELETE',
+        headers: { Authorization: `Bearer ${adminToken}` }
+      });
+      assert.strictEqual(rDel.status, 204);
+    });
+
+    await test('17. Ofícios: Segurança Zero-Leakage, anti-inferência, anexo 403, Excel mascarado e auditoria sanitizada', async () => {
+      const ExcelJS = require('exceljs');
+
+      // Gestor SEM podeAcessarOficios recebe 403 em todas as rotas de Ofícios e exportação
+      for (const ep of ['/api/oficios', '/api/oficios/resumo', '/api/export/oficios']) {
+        const rBlk = await fetch(`${baseUrl}${ep}`, {
+          headers: { Authorization: `Bearer ${gestorToken}` }
+        });
+        assert.strictEqual(rBlk.status, 403, `Esperava 403 para GESTOR sem módulo Ofícios em ${ep}, recebeu ${rBlk.status}`);
+      }
+
+      // Admin libera módulo Ofícios para Gestor A (ainda SEM anonimização)
+      const rEnableOficios = await fetch(`${baseUrl}/api/usuarios/${gestorA.id}`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${adminToken}` },
+        body: JSON.stringify({
+          nome: gestorA.nome,
+          email: gestorA.email,
+          perfil: 'GESTOR',
+          setoresIds: [setorA.id],
+          podeAcessarOficios: true,
+          podeGerarOficioAnonimizado: false,
+          podeVerOficiosAnonimizados: false
+        })
+      });
+      assert.strictEqual(rEnableOficios.status, 200);
+      assert.strictEqual((await rEnableOficios.json()).podeAcessarOficios, true);
+
+      // Gestor COM módulo Ofícios mas SEM permissão de anonimização recebe 403 ao tentar criar anonimizado
+      const rDenied = await fetch(`${baseUrl}/api/oficios`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${gestorToken}` },
+        body: JSON.stringify({
+          setorId: setorA.id,
+          destinatario: 'Destino Secreto',
+          descricao: 'Assunto confidencial sem permissão',
+          anonimizado: true
+        })
+      });
+      assert.strictEqual(rDenied.status, 403);
+
+      // Admin habilita podeGerarOficioAnonimizado para o Gestor A
+      const rGrant = await fetch(`${baseUrl}/api/usuarios/${gestorA.id}`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${adminToken}` },
+        body: JSON.stringify({
+          nome: gestorA.nome,
+          email: gestorA.email,
+          perfil: 'GESTOR',
+          setoresIds: [setorA.id],
+          podeAcessarOficios: true,
+          podeGerarOficioAnonimizado: true,
+          podeVerOficiosAnonimizados: false
+        })
+      });
+      assert.strictEqual(rGrant.status, 200);
+      assert.strictEqual((await rGrant.json()).podeGerarOficioAnonimizado, true);
+
+      // Gestor A cria ofício anonimizado com palavra-chave secreta
+      const rCreateAnon = await fetch(`${baseUrl}/api/oficios`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${gestorToken}` },
+        body: JSON.stringify({
+          setorId: setorA.id,
+          destinatario: 'Comite OPERACAO_SIGILOSA_OMEGA',
+          descricao: 'Investigacao interna OPERACAO_SIGILOSA_OMEGA detalhada',
+          observacoes: 'Nota ultrassecreta OMEGA',
+          anonimizado: true
+        })
+      });
+      assert.strictEqual(rCreateAnon.status, 201);
+      const anonOficio = await rCreateAnon.json();
+      assert.strictEqual(anonOficio.anonimizado, true);
+      assert.strictEqual(anonOficio.conteudoRestrito, false);
+      assert.strictEqual(anonOficio.destinatario, 'Comite OPERACAO_SIGILOSA_OMEGA');
+
+      // Criador envia anexo PDF
+      const fAnexo = new FormData();
+      fAnexo.append('arquivo', new Blob(['%PDF-1.4 documento sigiloso omega'], { type: 'application/pdf' }), 'dossie_omega_secreto.pdf');
+      const rUp = await fetch(`${baseUrl}/api/oficios/${anonOficio.id}/anexo`, {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${gestorToken}` },
+        body: fAnexo
+      });
+      assert.strictEqual(rUp.status, 200);
+      const upData = await rUp.json();
+      assert.strictEqual(upData.temAnexo, true);
+
+      // Criador consegue baixar o anexo (200)
+      const rDlCreator = await fetch(`${baseUrl}/api/oficios/${anonOficio.id}/anexo`, {
+        headers: { Authorization: `Bearer ${gestorToken}` }
+      });
+      assert.strictEqual(rDlCreator.status, 200);
+
+      // Terceiro (Admin sem podeVerOficiosAnonimizados) vê tudo mascarado
+      const rDetThird = await fetch(`${baseUrl}/api/oficios/${anonOficio.id}`, {
+        headers: { Authorization: `Bearer ${adminToken}` }
+      });
+      assert.strictEqual(rDetThird.status, 200);
+      const masked = await rDetThird.json();
+      assert.strictEqual(masked.conteudoRestrito, true);
+      assert.strictEqual(masked.destinatario, 'Ofício Anonimizado');
+      assert.strictEqual(masked.descricao, 'Conteúdo restrito ao emissor');
+      assert.strictEqual(masked.observacoes, null);
+      assert.strictEqual(masked.criadoPor.nome, 'Emissor Sigiloso');
+      assert.strictEqual(masked.temAnexo, false);
+      assert.strictEqual(masked.anexoNome, null);
+      assert.strictEqual(masked.podeEditar, false);
+      assert.strictEqual(masked.podeCancelar, false);
+
+      // Terceiro recebe 403 ao tentar baixar o anexo
+      const rDlThird = await fetch(`${baseUrl}/api/oficios/${anonOficio.id}/anexo`, {
+        headers: { Authorization: `Bearer ${adminToken}` }
+      });
+      assert.strictEqual(rDlThird.status, 403);
+
+      // Anti-inferência: busca pela palavra secreta retorna 0 itens para terceiro
+      const rSearchSecret = await fetch(`${baseUrl}/api/oficios?q=OPERACAO_SIGILOSA_OMEGA`, {
+        headers: { Authorization: `Bearer ${adminToken}` }
+      });
+      assert.strictEqual(rSearchSecret.status, 200);
+      assert.strictEqual((await rSearchSecret.json()).total, 0);
+
+      // Busca pelo número oficial retorna o registro mascarado
+      const rSearchNum = await fetch(`${baseUrl}/api/oficios?q=${encodeURIComponent(anonOficio.numeroFormatado)}`, {
+        headers: { Authorization: `Bearer ${adminToken}` }
+      });
+      assert.strictEqual(rSearchNum.status, 200);
+      const numBody = await rSearchNum.json();
+      assert.strictEqual(numBody.total, 1);
+      assert.strictEqual(numBody.items[0].destinatario, 'Ofício Anonimizado');
+
+      // Exportação Excel (.xlsx) para terceiro não vaza conteúdo sigiloso
+      const rXlsx = await fetch(`${baseUrl}/api/export/oficios`, {
+        headers: { Authorization: `Bearer ${adminToken}` }
+      });
+      assert.strictEqual(rXlsx.status, 200);
+      const wb = new ExcelJS.Workbook();
+      await wb.xlsx.load(Buffer.from(await rXlsx.arrayBuffer()));
+      const ws = wb.getWorksheet('Ofícios');
+      assert.ok(ws);
+      let leakedInExcel = false;
+      let foundMaskedInExcel = false;
+      ws.eachRow((row) => {
+        const joined = row.values.map(v => String(v || '')).join(' ');
+        if (joined.includes('OPERACAO_SIGILOSA_OMEGA') || joined.includes('dossie_omega_secreto')) {
+          leakedInExcel = true;
+        }
+        if (joined.includes('Ofício Anonimizado') && joined.includes('Conteúdo restrito ao emissor')) {
+          foundMaskedInExcel = true;
+        }
+      });
+      assert.strictEqual(leakedInExcel, false, 'Conteúdo sigiloso vazou no Excel!');
+      assert.strictEqual(foundMaskedInExcel, true, 'Registro mascarado não encontrado no Excel!');
+
+      // Trilha de Auditoria sanitizada (zero vazamento)
+      const auditRows = await prisma.auditLog.findMany({ where: { entidade: 'OFICIO', entidade_id: String(anonOficio.id) } });
+      assert.ok(auditRows.length >= 2);
+      for (const log of auditRows) {
+        const fullStr = `${log.resumo || ''} ${log.detalhes_json || ''}`;
+        assert.ok(!fullStr.includes('OPERACAO_SIGILOSA_OMEGA'), 'Palavra secreta vazou na auditoria!');
+        assert.ok(!fullStr.includes('dossie_omega_secreto'), 'Nome de anexo sigiloso vazou na auditoria!');
+      }
+
+      // Limpa anexo físico criado no teste
+      const rDelAnexo = await fetch(`${baseUrl}/api/oficios/${anonOficio.id}/anexo`, {
+        method: 'DELETE',
+        headers: { Authorization: `Bearer ${gestorToken}` }
+      });
+      assert.strictEqual(rDelAnexo.status, 200);
+    });
+
+    await test('18. Ofícios: Concorrência atômica sem colisão e cancelamento lógico imutável', async () => {
+      // Dispara 3 reservas simultâneas
+      const payloads = [1, 2, 3].map(idx =>
+        fetch(`${baseUrl}/api/oficios`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${adminToken}` },
+          body: JSON.stringify({
+            setorId: setorA.id,
+            destinatario: `Órgão Concorrente ${idx}`,
+            descricao: `Teste de concorrência atômica número ${idx}`
+          })
+        }).then(async (r) => ({ status: r.status, body: await r.json() }))
+      );
+
+      const results = await Promise.all(payloads);
+      for (const r of results) {
+        assert.strictEqual(r.status, 201);
+      }
+      const nums = results.map(r => r.body.numero);
+      const uniqueNums = new Set(nums);
+      assert.strictEqual(uniqueNums.size, 3, `Esperava 3 números únicos, recebeu: ${nums.join(', ')}`);
+
+      const targetOficio = results[0].body;
+
+      // Cancelamento sem justificativa válida retorna 400
+      const rBadCancel = await fetch(`${baseUrl}/api/oficios/${targetOficio.id}/cancelar`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${adminToken}` },
+        body: JSON.stringify({ motivoCancelamento: 'abc' })
+      });
+      assert.strictEqual(rBadCancel.status, 400);
+
+      // Cancelamento válido muda status para CANCELADO e preserva na listagem
+      const rCancel = await fetch(`${baseUrl}/api/oficios/${targetOficio.id}/cancelar`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${adminToken}` },
+        body: JSON.stringify({ motivoCancelamento: 'Emitido em duplicidade por erro operacional' })
+      });
+      assert.strictEqual(rCancel.status, 200);
+      const cancelled = await rCancel.json();
+      assert.strictEqual(cancelled.status, 'CANCELADO');
+      assert.strictEqual(cancelled.podeEditar, false);
+      assert.strictEqual(cancelled.podeCancelar, false);
+
+      // Edição após cancelamento é bloqueada (400)
+      const rEditAfterCancel = await fetch(`${baseUrl}/api/oficios/${targetOficio.id}`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${adminToken}` },
+        body: JSON.stringify({ status: 'EMITIDO' })
+      });
+      assert.strictEqual(rEditAfterCancel.status, 400);
+
+      // Não existe exclusão física DELETE /api/oficios/:id
+      const rNoDelete = await fetch(`${baseUrl}/api/oficios/${targetOficio.id}`, {
+        method: 'DELETE',
+        headers: { Authorization: `Bearer ${adminToken}` }
+      });
+      assert.strictEqual(rNoDelete.status, 404);
+    });
+
+    await test('19. Ofícios: Número inicial de implantação em Configurações e bloqueio por módulo para ADMIN', async () => {
+      // Tentar definir número inicial menor ou igual ao maior ofício já registrado retorna 400
+      const rTooLow = await fetch(`${baseUrl}/api/config`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${adminToken}` },
+        body: JSON.stringify({
+          oficioPrefixo: 'OF-',
+          oficioDigitos: '3',
+          oficioReiniciarAnualmente: 'true',
+          oficioProximoNumeroImplantacao: 2
+        })
+      });
+      assert.strictEqual(rTooLow.status, 400);
+
+      // Definir próximo número inicial de implantação para 154 avança sequência imediatamente
+      const rSetInit = await fetch(`${baseUrl}/api/config`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${adminToken}` },
+        body: JSON.stringify({
+          oficioPrefixo: 'OF-',
+          oficioDigitos: '3',
+          oficioReiniciarAnualmente: 'true',
+          oficioProximoNumeroImplantacao: 154
+        })
+      });
+      assert.strictEqual(rSetInit.status, 200);
+
+      const rRes = await fetch(`${baseUrl}/api/oficios/resumo`, {
+        headers: { Authorization: `Bearer ${adminToken}` }
+      });
+      assert.strictEqual(rRes.status, 200);
+      const resBody = await rRes.json();
+      assert.strictEqual(resBody.proximoNumero, 154);
+      assert.ok(resBody.proximoNumeroPrevisto.startsWith('OF-154/'));
+
+      const rNext = await fetch(`${baseUrl}/api/oficios`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${adminToken}` },
+        body: JSON.stringify({
+          setorId: setorA.id,
+          destinatario: 'Destino Implantação',
+          descricao: 'Primeiro ofício após ajuste de número inicial de implantação'
+        })
+      });
+      assert.strictEqual(rNext.status, 201);
+      const nextOficio = await rNext.json();
+      assert.strictEqual(nextOficio.numero, 154);
+
+      // ADMIN sem o módulo 'oficios' recebe 403 em /api/oficios e /api/export/oficios
+      const rAdminNoOf = await fetch(`${baseUrl}/api/usuarios`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${adminToken}` },
+        body: JSON.stringify({
+          nome: 'Admin Sem Oficios',
+          email: 'admin.sem.oficios@teste.local',
+          perfil: 'ADMIN',
+          senha: 'senha123',
+          precisa_trocar_senha: false,
+          modulos_permitidos: ['dashboard', 'contratos', 'relatorios']
+        })
+      });
+      assert.strictEqual(rAdminNoOf.status, 201);
+      const adminNoOf = await rAdminNoOf.json();
+      assert.strictEqual(adminNoOf.podeAcessarOficios, false);
+
+      const rLoginNoOf = await fetch(`${baseUrl}/api/auth/login`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ email: 'admin.sem.oficios@teste.local', senha: 'senha123' })
+      });
+      const tokenNoOf = (await rLoginNoOf.json()).token;
+
+      for (const ep of ['/api/oficios', '/api/export/oficios']) {
+        const r = await fetch(`${baseUrl}${ep}`, { headers: { Authorization: `Bearer ${tokenNoOf}` } });
+        assert.strictEqual(r.status, 403, `Esperava 403 para ADMIN sem oficios em ${ep}, recebeu ${r.status}`);
+      }
+
+      await fetch(`${baseUrl}/api/usuarios/${adminNoOf.id}`, {
+        method: 'DELETE',
+        headers: { Authorization: `Bearer ${adminToken}` }
+      });
     });
   } finally {
     server.close();

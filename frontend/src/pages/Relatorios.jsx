@@ -3,14 +3,15 @@ import axios from 'axios';
 import { Printer, Filter, FileSpreadsheet } from 'lucide-react';
 import { notify, downloadAuthBlob } from '../utils/notify';
 
-const Relatorios = ({ userRole, userSector }) => {
+const Relatorios = ({ userRole, userSector, canAccessOficios = true }) => {
   const [contratos, setContratos] = useState([]);
   const [itts, setItts] = useState([]);
   const [documentos, setDocumentos] = useState([]);
+  const [oficios, setOficios] = useState([]);
   const [setores, setSetores] = useState([]);
   
   // Filtros
-  const [filtroTipo, setFiltroTipo] = useState('CONTRATOS'); // CONTRATOS, ITTS
+  const [filtroTipo, setFiltroTipo] = useState('CONTRATOS'); // CONTRATOS, ITTS, DOCUMENTOS, OFICIOS
   const [filtroSetor, setFiltroSetor] = useState('');
   const [filtroStatus, setFiltroStatus] = useState('');
   const [filtroDataInicio, setFiltroDataInicio] = useState('');
@@ -21,7 +22,8 @@ const Relatorios = ({ userRole, userSector }) => {
     fetchContratos();
     fetchItts();
     fetchDocumentos();
-  }, []);
+    if (canAccessOficios) fetchOficios();
+  }, [canAccessOficios]);
 
   const fetchSetores = async () => {
     try {
@@ -59,10 +61,19 @@ const Relatorios = ({ userRole, userSector }) => {
     }
   };
 
+  const fetchOficios = async () => {
+    try {
+      const res = await axios.get('/api/oficios', { params: { limit: 'ALL' } });
+      setOficios(Array.isArray(res.data?.items) ? res.data.items : []);
+    } catch (err) {
+      console.error(err);
+    }
+  };
+
   const getStatusBadgeClass = (status) => {
-    if (status === 'VIGENTE') return 'badge-vigente';
-    if (status === 'A_VENCER') return 'badge-a_vencer';
-    if (status === 'VENCIDO') return 'badge-vencido';
+    if (status === 'VIGENTE' || status === 'EMITIDO') return 'badge-vigente';
+    if (status === 'A_VENCER' || status === 'RESERVADO') return 'badge-a_vencer';
+    if (status === 'VENCIDO' || status === 'CANCELADO') return 'badge-vencido';
     if (status === 'EM_ESCLARECIMENTO') return 'badge-esclarecimento';
     return '';
   };
@@ -73,10 +84,16 @@ const Relatorios = ({ userRole, userSector }) => {
 
   const handleExportExcel = async () => {
     try {
-      const mod = filtroTipo === 'CONTRATOS' ? 'contratos' : (filtroTipo === 'ITTS' ? 'itts' : 'documentos');
+      const mod = filtroTipo === 'CONTRATOS'
+        ? 'contratos'
+        : (filtroTipo === 'ITTS' ? 'itts' : (filtroTipo === 'OFICIOS' ? 'oficios' : 'documentos'));
       const params = new URLSearchParams();
       if (filtroSetor) params.set('setorId', filtroSetor);
       if (filtroStatus) params.set('status', filtroStatus);
+      if (filtroTipo === 'OFICIOS') {
+        if (filtroDataInicio) params.set('dataInicio', filtroDataInicio);
+        if (filtroDataFim) params.set('dataFim', filtroDataFim);
+      }
       await downloadAuthBlob(`/api/export/${mod}?${params.toString()}`, `relatorio_${mod}_${new Date().toISOString().slice(0, 10)}.xlsx`);
       notify.success('Planilha Excel exportada com sucesso!');
     } catch (err) {
@@ -85,31 +102,34 @@ const Relatorios = ({ userRole, userSector }) => {
   };
 
   // Filtragem local baseada no Tipo
-  const dataSource = filtroTipo === 'CONTRATOS' ? contratos : (filtroTipo === 'ITTS' ? itts : documentos);
+  const dataSource = filtroTipo === 'CONTRATOS'
+    ? contratos
+    : (filtroTipo === 'ITTS' ? itts : (filtroTipo === 'OFICIOS' ? oficios : documentos));
 
   const dadosFiltrados = dataSource.filter((item) => {
-    // Gestor can only see their sector
-    if (userRole === 'GESTOR' && userSector && item.setorId !== userSector) return false;
+    // Gestor vê apenas seu setor nos módulos de vencimentos (em Ofícios a grade é centralizada e mascarada pelo backend)
+    if (filtroTipo !== 'OFICIOS' && userRole === 'GESTOR' && userSector && item.setorId !== userSector) return false;
     
     // Explicit filter by sector
-    if (filtroSetor && item.setorId.toString() !== filtroSetor) return false;
+    if (filtroSetor && String(item.setorId || '') !== filtroSetor) return false;
 
     // Filter by status
     if (filtroStatus && item.status !== filtroStatus) return false;
 
     // Filter by Date
     if (filtroDataInicio || filtroDataFim) {
-      if (!item.data_vigencia_fim) return false; 
+      const dateRef = filtroTipo === 'OFICIOS' ? item.dataEmissao : item.data_vigencia_fim;
+      if (!dateRef) return false;
       
-      const dtVigencia = new Date(item.data_vigencia_fim);
+      const dtRef = new Date(dateRef);
       
       if (filtroDataInicio) {
         const dtInicio = new Date(filtroDataInicio + 'T00:00:00');
-        if (dtVigencia < dtInicio) return false;
+        if (dtRef < dtInicio) return false;
       }
       if (filtroDataFim) {
         const dtFim = new Date(filtroDataFim + 'T23:59:59');
-        if (dtVigencia > dtFim) return false;
+        if (dtRef > dtFim) return false;
       }
     }
     
@@ -125,7 +145,7 @@ const Relatorios = ({ userRole, userSector }) => {
           <img src="/logo.png" alt="Logo" style={{ maxHeight: '60px' }} />
           <div style={{ textAlign: 'right' }}>
             <h2 style={{ margin: 0, fontSize: '1.4rem' }}>
-              Relatório de {filtroTipo === 'CONTRATOS' ? 'Contratos' : (filtroTipo === 'ITTS' ? 'Instruções Técnicas (ITT)' : 'CNDs & Documentos')}
+              Relatório de {filtroTipo === 'CONTRATOS' ? 'Contratos' : (filtroTipo === 'ITTS' ? 'Instruções Técnicas (ITT)' : (filtroTipo === 'OFICIOS' ? 'Ofícios' : 'CNDs & Documentos'))}
             </h2>
             <p style={{ margin: 0, color: '#666' }}>Emitido em: {new Date().toLocaleDateString('pt-BR')}</p>
           </div>
@@ -156,16 +176,17 @@ const Relatorios = ({ userRole, userSector }) => {
             <label style={{ fontSize: '0.85rem', color: 'var(--text-muted)', fontWeight: 500 }}>Tipo de Relatório</label>
             <select 
               value={filtroTipo} 
-              onChange={(e) => setFiltroTipo(e.target.value)}
+              onChange={(e) => { setFiltroTipo(e.target.value); setFiltroStatus(''); }}
               style={inputStyle}
             >
               <option value="CONTRATOS">Contratos</option>
               <option value="ITTS">Instruções Técnicas (ITT)</option>
               <option value="DOCUMENTOS">CNDs & Documentos</option>
+              {canAccessOficios && <option value="OFICIOS">Ofícios</option>}
             </select>
           </div>
 
-          {userRole !== 'GESTOR' && (
+          {(userRole !== 'GESTOR' || filtroTipo === 'OFICIOS') && (
             <div style={{ display: 'flex', flexDirection: 'column', gap: '8px', flex: '1 1 200px' }}>
               <label style={{ fontSize: '0.85rem', color: 'var(--text-muted)', fontWeight: 500 }}>Setor Responsável</label>
               <select 
@@ -189,18 +210,30 @@ const Relatorios = ({ userRole, userSector }) => {
               style={inputStyle}
             >
               <option value="">Todos os Status</option>
-              <option value="VIGENTE">Vigente</option>
-              <option value="A_VENCER">A Vencer</option>
-              <option value="VENCIDO">Vencido</option>
-              <option value="EM_ANALISE">Em Análise</option>
-              <option value="EM_ESCLARECIMENTO">Em Esclarecimento</option>
-              <option value="RENOVADO">Renovado/Revisado</option>
-              <option value="ENCERRADO">Encerrado/Cancelado</option>
+              {filtroTipo === 'OFICIOS' ? (
+                <>
+                  <option value="RESERVADO">Reservado</option>
+                  <option value="EMITIDO">Emitido</option>
+                  <option value="CANCELADO">Cancelado</option>
+                </>
+              ) : (
+                <>
+                  <option value="VIGENTE">Vigente</option>
+                  <option value="A_VENCER">A Vencer</option>
+                  <option value="VENCIDO">Vencido</option>
+                  <option value="EM_ANALISE">Em Análise</option>
+                  <option value="EM_ESCLARECIMENTO">Em Esclarecimento</option>
+                  <option value="RENOVADO">Renovado/Revisado</option>
+                  <option value="ENCERRADO">Encerrado/Cancelado</option>
+                </>
+              )}
             </select>
           </div>
 
           <div style={{ display: 'flex', flexDirection: 'column', gap: '8px', flex: '1 1 200px' }}>
-            <label style={{ fontSize: '0.85rem', color: 'var(--text-muted)', fontWeight: 500 }}>Vencimento (A partir de)</label>
+            <label style={{ fontSize: '0.85rem', color: 'var(--text-muted)', fontWeight: 500 }}>
+              {filtroTipo === 'OFICIOS' ? 'Emissão (A partir de)' : 'Vencimento (A partir de)'}
+            </label>
             <input 
               type="date" 
               value={filtroDataInicio} 
@@ -210,7 +243,9 @@ const Relatorios = ({ userRole, userSector }) => {
           </div>
 
           <div style={{ display: 'flex', flexDirection: 'column', gap: '8px', flex: '1 1 200px' }}>
-            <label style={{ fontSize: '0.85rem', color: 'var(--text-muted)', fontWeight: 500 }}>Vencimento (Até)</label>
+            <label style={{ fontSize: '0.85rem', color: 'var(--text-muted)', fontWeight: 500 }}>
+              {filtroTipo === 'OFICIOS' ? 'Emissão (Até)' : 'Vencimento (Até)'}
+            </label>
             <input 
               type="date" 
               value={filtroDataFim} 
@@ -258,35 +293,63 @@ const Relatorios = ({ userRole, userSector }) => {
           <div className="table-container">
             <table>
               <thead>
-                <tr>
-                  {filtroTipo === 'DOCUMENTOS' && <th>Tipo</th>}
-                  <th>{filtroTipo === 'CONTRATOS' ? 'Empresa' : 'Título'}</th>
-                  <th>Setor</th>
-                  {filtroTipo === 'CONTRATOS' && <th>Valor</th>}
-                  <th>{filtroTipo === 'ITTS' ? 'Revisão' : 'Vencimento'}</th>
-                  <th>Status</th>
-                </tr>
+                {filtroTipo === 'OFICIOS' ? (
+                  <tr>
+                    <th>Número</th>
+                    <th>Emissão</th>
+                    <th>Setor</th>
+                    <th>Destinatário</th>
+                    <th>Descrição</th>
+                    <th>Emissor</th>
+                    <th>Status</th>
+                  </tr>
+                ) : (
+                  <tr>
+                    {filtroTipo === 'DOCUMENTOS' && <th>Tipo</th>}
+                    <th>{filtroTipo === 'CONTRATOS' ? 'Empresa' : 'Título'}</th>
+                    <th>Setor</th>
+                    {filtroTipo === 'CONTRATOS' && <th>Valor</th>}
+                    <th>{filtroTipo === 'ITTS' ? 'Revisão' : 'Vencimento'}</th>
+                    <th>Status</th>
+                  </tr>
+                )}
               </thead>
               <tbody>
                 {dadosFiltrados.map((item) => (
-                  <tr key={item.id}>
-                    {filtroTipo === 'DOCUMENTOS' && (
+                  filtroTipo === 'OFICIOS' ? (
+                    <tr key={item.id}>
+                      <td style={{ fontWeight: 700, whiteSpace: 'nowrap' }}>{item.numeroFormatado}</td>
+                      <td style={{ whiteSpace: 'nowrap' }}>{item.dataEmissao ? new Date(item.dataEmissao).toLocaleDateString('pt-BR', { timeZone: 'UTC' }) : '-'}</td>
+                      <td>{item.setor?.nome || '-'}</td>
+                      <td style={{ fontStyle: item.conteudoRestrito ? 'italic' : 'normal' }}>{item.destinatario}</td>
+                      <td style={{ fontStyle: item.conteudoRestrito ? 'italic' : 'normal' }}>{item.descricao}</td>
+                      <td>{item.criadoPor?.nome || '-'}</td>
                       <td>
-                        <span style={{ padding: '2px 6px', borderRadius: '4px', background: 'rgba(255,255,255,0.1)', fontSize: '0.8rem', fontWeight: 600 }}>
-                          {item.tipo}
+                        <span className={`badge ${getStatusBadgeClass(item.status)}`}>
+                          {item.status}
                         </span>
                       </td>
-                    )}
-                    <td style={{ fontWeight: 500 }}>{filtroTipo === 'CONTRATOS' ? item.empresa : item.titulo}</td>
-                    <td>{item.setor?.nome}</td>
-                    {filtroTipo === 'CONTRATOS' && <td>{item.valor ? `R$ ${item.valor}` : '-'}</td>}
-                    <td>{item.data_vigencia_fim ? new Date(item.data_vigencia_fim).toLocaleDateString('pt-BR', { timeZone: 'UTC' }) : 'Indeterminado'}</td>
-                    <td>
-                      <span className={`badge ${getStatusBadgeClass(item.status)}`} style={item.status === 'EM_ANALISE' ? { background: 'rgba(59, 130, 246, 0.1)', color: '#3b82f6', border: '1px solid rgba(59, 130, 246, 0.2)' } : {}}>
-                        {item.status === 'A_VENCER' ? 'A VENCER' : (item.status === 'EM_ANALISE' ? 'EM ANÁLISE' : (item.status === 'EM_ESCLARECIMENTO' ? 'EM ESCLARECIMENTO' : item.status))}
-                      </span>
-                    </td>
-                  </tr>
+                    </tr>
+                  ) : (
+                    <tr key={item.id}>
+                      {filtroTipo === 'DOCUMENTOS' && (
+                        <td>
+                          <span style={{ padding: '2px 6px', borderRadius: '4px', background: 'rgba(255,255,255,0.1)', fontSize: '0.8rem', fontWeight: 600 }}>
+                            {item.tipo}
+                          </span>
+                        </td>
+                      )}
+                      <td style={{ fontWeight: 500 }}>{filtroTipo === 'CONTRATOS' ? item.empresa : item.titulo}</td>
+                      <td>{item.setor?.nome}</td>
+                      {filtroTipo === 'CONTRATOS' && <td>{item.valor ? `R$ ${item.valor}` : '-'}</td>}
+                      <td>{item.data_vigencia_fim ? new Date(item.data_vigencia_fim).toLocaleDateString('pt-BR', { timeZone: 'UTC' }) : 'Indeterminado'}</td>
+                      <td>
+                        <span className={`badge ${getStatusBadgeClass(item.status)}`} style={item.status === 'EM_ANALISE' ? { background: 'rgba(59, 130, 246, 0.1)', color: '#3b82f6', border: '1px solid rgba(59, 130, 246, 0.2)' } : {}}>
+                          {item.status === 'A_VENCER' ? 'A VENCER' : (item.status === 'EM_ANALISE' ? 'EM ANÁLISE' : (item.status === 'EM_ESCLARECIMENTO' ? 'EM ESCLARECIMENTO' : item.status))}
+                        </span>
+                      </td>
+                    </tr>
+                  )
                 ))}
               </tbody>
             </table>

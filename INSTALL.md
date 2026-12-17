@@ -101,7 +101,7 @@ Os dados **não** serão perdidos.
 
 ## 4. Atualizando o Sistema em um Servidor Local Existente
 
-Siga o passo a passo abaixo sempre que houver uma nova versão no GitHub (incluindo a atualização da **v2.5.0 → v2.8.0**):
+Siga o passo a passo abaixo sempre que houver uma nova versão no GitHub (incluindo a atualização para a **v2.9.0**):
 
 **Passo 4.1: Fazer Backup Preventivo (Obrigatório)**
 1. Antes de mexer no servidor, acesse o sistema pelo navegador como **Administrador**, vá em **Configurações → Backup Completo** e baixe o `.zip` para sua máquina.
@@ -157,12 +157,17 @@ Confirme nos logs as mensagens:
 - `[Migration] Schema de Esclarecimentos verificado/pronto.`
 - `[Migration] Schema de Revisão Contratual verificado/pronto.`
 - `[Migration] Schema de Melhorias (Auditoria, Senha e Reajustes) verificado/pronto.`
+- `[Migration] Schema de Ofícios verificado/pronto.`
 - `Backend server running on port 3000`
 
 **Passo 4.7: Conferência Pós-Atualização no Navegador**
-1. Recarregue a página (`Ctrl + F5`) e faça login novamente (as sessões antigas expiram devido à nova chave `JWT_SECRET`).
-2. Confirme em **Sobre o Sistema → Versionamento** se a versão atual aparece como **v2.8.0**.
-3. *(Opcional, recomendado)* Em **Configurações**:
+1. Recarregue a página (`Ctrl + F5`) e faça login novamente (caso tenha alterado `JWT_SECRET`).
+2. Confirme em **Sobre o Sistema → Versionamento** se a versão atual aparece como **v2.9.0**.
+3. *(Opcional, recomendado)* Em **Configurações → Numeração de Ofícios**:
+   - Defina o **Prefixo**, **Dígitos** e o **Número Inicial do Ofício (Implantação)** para continuar a sequência oficial da instituição.
+4. *(Opcional)* Em **Setores & Usuários**:
+   - Configure quais **Gestores** e **Administradores** têm acesso ao módulo de **Ofícios** e quais podem gerar/visualizar ofícios anonimizados (sigilosos), além dos módulos permitidos por usuário `ADMIN`.
+5. *(Opcional, recomendado)* Em **Configurações**:
    - Configure o **Backup Automático Agendado** (salvo em `backend/backups`).
    - Execute a ferramenta de **Migração de Anexos Base64 para Disco** para reduzir o tamanho do `dev.db`.
    - Configure o **E-mail Padrão do Jurídico** e os **Checklists** do módulo de Elaboração e Revisão Contratual.

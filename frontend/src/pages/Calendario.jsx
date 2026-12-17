@@ -48,9 +48,9 @@ const Calendario = ({ userRole, userSector }) => {
       try {
         const params = userRole === 'GESTOR' && userSector ? `?setorId=${userSector}` : '';
         const [cRes, iRes, dRes, rRes] = await Promise.all([
-          axios.get(`/api/contratos${params}`),
-          axios.get(`/api/itts${params}`),
-          axios.get(`/api/documentos${params}`),
+          axios.get(`/api/contratos${params}`).catch(() => ({ data: [] })),
+          axios.get(`/api/itts${params}`).catch(() => ({ data: [] })),
+          axios.get(`/api/documentos${params}`).catch(() => ({ data: [] })),
           axios.get('/api/revisoes-contratuais').catch(() => ({ data: [] }))
         ]);
 

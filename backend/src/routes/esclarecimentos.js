@@ -5,7 +5,7 @@ const fs = require('fs');
 const crypto = require('crypto');
 
 const prisma = require('../prisma');
-const { authenticateToken, requireRoles } = require('../middleware/auth');
+const { authenticateToken, requireRoles, requireAdminModules } = require('../middleware/auth');
 const { ensureInitialEmailsSnapshot } = require('../services/cobrancaHelper');
 const {
   MODULO_LABELS,
@@ -217,7 +217,12 @@ function formatEsclarecimento(esc, entityInfo) {
 }
 
 // Todas as rotas de esclarecimentos (incluindo anexos) exigem autenticação JWT
-router.use(authenticateToken);
+router.use(authenticateToken, (req, res, next) => {
+  if (req.method === 'GET' && (req.path === '/resumo-entidades' || req.path.startsWith('/entidade/') || req.path.startsWith('/anexo/'))) {
+    return requireAdminModules('esclarecimentos', 'contratos', 'itts', 'documentos')(req, res, next);
+  }
+  return requireAdminModules('esclarecimentos')(req, res, next);
+});
 
 // Download/visualização de anexo de esclarecimento (autenticado via Header ou ?token=...)
 router.get('/anexo/:filename', (req, res) => {

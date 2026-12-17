@@ -1,6 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import axios from 'axios';
-import { Save, Mail, Server, Clock, Download, Upload, Settings, ShieldCheck, HardDrive, Trash2, Play, RefreshCw, ListChecks } from 'lucide-react';
+import { Save, Mail, Server, Clock, Download, Upload, Settings, ShieldCheck, HardDrive, Trash2, Play, RefreshCw, ListChecks, Hash } from 'lucide-react';
 import FilaEmails from './FilaEmails';
 import AuditoriaLogs from './AuditoriaLogs';
 import ConfigChecklistsRevisao from '../components/ConfigChecklistsRevisao';
@@ -28,7 +28,12 @@ const Configuracoes = ({ userRole = 'ADMIN' }) => {
     UNIDADES_MEDIDA: 'Valor Mensal, Valor Semestral, Valor Anual, Unidade, Por Kilo, Outro',
     BACKUP_AUTO_ENABLED: 'true',
     BACKUP_CRON_TIME: '03:00',
-    BACKUP_RETENTION_DAYS: '15'
+    BACKUP_RETENTION_DAYS: '15',
+    oficioPrefixo: 'OF-',
+    oficioDigitos: '3',
+    oficioReiniciarAnualmente: 'true',
+    oficioNumeroInicial: '0',
+    oficioAnonimizadoOcultarSetor: 'false'
   });
   const [smtpConfig, setSmtpConfig] = useState({
     SMTP_HOST: '',
@@ -41,6 +46,9 @@ const Configuracoes = ({ userRole = 'ADMIN' }) => {
   const [testEmail, setTestEmail] = useState('');
   const [autoBackups, setAutoBackups] = useState([]);
   const [storageStats, setStorageStats] = useState(null);
+  const [oficiosResumo, setOficiosResumo] = useState(null);
+  const [oficioProximoNumero, setOficioProximoNumero] = useState('1');
+  const [savingOficios, setSavingOficios] = useState(false);
   const [runningAutoBackup, setRunningAutoBackup] = useState(false);
   const [migratingDisk, setMigratingDisk] = useState(false);
   
@@ -55,7 +63,20 @@ const Configuracoes = ({ userRole = 'ADMIN' }) => {
     fetchSmtpConfig();
     fetchAutoBackups();
     fetchStorageStats();
+    fetchOficiosResumo();
   }, []);
+
+  const fetchOficiosResumo = async () => {
+    try {
+      const res = await axios.get('/api/oficios/resumo');
+      setOficiosResumo(res.data || null);
+      if (res.data?.proximoNumero) {
+        setOficioProximoNumero(String(res.data.proximoNumero));
+      }
+    } catch (err) {
+      console.error(err);
+    }
+  };
 
   const fetchAutoBackups = async () => {
     try {
@@ -90,7 +111,12 @@ const Configuracoes = ({ userRole = 'ADMIN' }) => {
         UNIDADES_MEDIDA: res.data.UNIDADES_MEDIDA || 'Valor Mensal, Valor Semestral, Valor Anual, Unidade, Por Kilo, Outro',
         BACKUP_AUTO_ENABLED: res.data.BACKUP_AUTO_ENABLED ?? 'true',
         BACKUP_CRON_TIME: res.data.BACKUP_CRON_TIME || '03:00',
-        BACKUP_RETENTION_DAYS: res.data.BACKUP_RETENTION_DAYS || '15'
+        BACKUP_RETENTION_DAYS: res.data.BACKUP_RETENTION_DAYS || '15',
+        oficioPrefixo: res.data.oficioPrefixo !== undefined ? res.data.oficioPrefixo : 'OF-',
+        oficioDigitos: res.data.oficioDigitos || '3',
+        oficioReiniciarAnualmente: res.data.oficioReiniciarAnualmente ?? 'true',
+        oficioNumeroInicial: res.data.oficioNumeroInicial ?? '0',
+        oficioAnonimizadoOcultarSetor: res.data.oficioAnonimizadoOcultarSetor ?? 'false'
       });
     } catch (err) {
       console.error(err);
@@ -120,13 +146,51 @@ const Configuracoes = ({ userRole = 'ADMIN' }) => {
     e.preventDefault();
     setLoading(true);
     try {
-      await axios.put('/api/config', config);
+      const generalConfig = { ...config };
+      delete generalConfig.oficioPrefixo;
+      delete generalConfig.oficioDigitos;
+      delete generalConfig.oficioReiniciarAnualmente;
+      delete generalConfig.oficioNumeroInicial;
+      delete generalConfig.oficioAnonimizadoOcultarSetor;
+      await axios.put('/api/config', generalConfig);
       notify.success('Configurações salvas com sucesso!');
     } catch (err) {
       console.error(err);
       notify.error(err.response?.data?.error || 'Erro ao salvar configurações.');
     } finally {
       setLoading(false);
+    }
+  };
+
+  const handleSaveOficiosConfig = async (e) => {
+    e.preventDefault();
+    const parsedNext = parseInt(oficioProximoNumero, 10);
+    if (Number.isNaN(parsedNext) || parsedNext < 1) {
+      notify.warning('Informe um número inicial válido (mínimo 1).');
+      return;
+    }
+    const minAllowed = (oficiosResumo?.maiorNumeroExistente || 0) + 1;
+    if (parsedNext < minAllowed) {
+      notify.warning(`Já existe ofício registrado até o nº ${oficiosResumo.maiorNumeroExistente}. O próximo número inicial deve ser no mínimo ${minAllowed}.`);
+      return;
+    }
+
+    setSavingOficios(true);
+    try {
+      await axios.put('/api/config', {
+        oficioPrefixo: config.oficioPrefixo,
+        oficioDigitos: config.oficioDigitos,
+        oficioReiniciarAnualmente: config.oficioReiniciarAnualmente,
+        oficioAnonimizadoOcultarSetor: config.oficioAnonimizadoOcultarSetor,
+        oficioProximoNumeroImplantacao: parsedNext
+      });
+      notify.success('Parâmetros e número inicial de implantação dos Ofícios salvos com sucesso!');
+      await Promise.all([fetchConfig(), fetchOficiosResumo()]);
+    } catch (err) {
+      console.error(err);
+      notify.error(err.response?.data?.error || 'Erro ao salvar parâmetros de Ofícios.');
+    } finally {
+      setSavingOficios(false);
     }
   };
 
@@ -356,6 +420,25 @@ const Configuracoes = ({ userRole = 'ADMIN' }) => {
         >
           <ListChecks size={17} /> Checklists & Jurídico
         </button>
+        <button
+          type="button"
+          onClick={() => setSubTab('oficios')}
+          style={{
+            padding: '10px 18px',
+            borderRadius: '10px',
+            border: '1px solid var(--panel-border)',
+            fontWeight: 600,
+            fontSize: '0.9rem',
+            cursor: 'pointer',
+            display: 'inline-flex',
+            alignItems: 'center',
+            gap: '8px',
+            background: subTab === 'oficios' ? 'var(--primary)' : 'var(--panel-bg)',
+            color: subTab === 'oficios' ? '#fff' : 'var(--text-main)'
+          }}
+        >
+          <Hash size={17} /> Numeração de Ofícios
+        </button>
       </div>
 
       {subTab === 'fila_emails' ? (
@@ -364,6 +447,144 @@ const Configuracoes = ({ userRole = 'ADMIN' }) => {
         <AuditoriaLogs />
       ) : subTab === 'checklists_revisao' ? (
         <ConfigChecklistsRevisao />
+      ) : subTab === 'oficios' ? (
+        <div style={{ display: 'flex', flexDirection: 'column', gap: '24px', maxWidth: '800px' }}>
+          <header>
+            <h1 style={{ fontSize: '1.8rem', fontWeight: 600 }}>Numeração de Ofícios</h1>
+            <p style={{ color: 'var(--text-muted)', marginTop: '8px' }}>
+              Configure o formato da numeração sequencial centralizada, defina o número inicial para implantação e ajuste as regras de anonimização.
+            </p>
+          </header>
+
+          <form onSubmit={handleSaveOficiosConfig} className="glass-card" style={{ display: 'flex', flexDirection: 'column', gap: '20px' }}>
+            <div style={{
+              padding: '14px 18px',
+              borderRadius: '10px',
+              background: 'rgba(79,70,229,0.1)',
+              border: '1px solid rgba(79,70,229,0.35)',
+              display: 'flex',
+              justifyContent: 'space-between',
+              alignItems: 'center',
+              flexWrap: 'wrap',
+              gap: '10px'
+            }}>
+              <div style={{ display: 'flex', flexDirection: 'column', gap: '4px' }}>
+                <span style={{ fontSize: '0.9rem', color: 'var(--text-muted)', fontWeight: 500 }}>
+                  Prévia do próximo ofício a ser gerado:
+                </span>
+                {oficiosResumo && (
+                  <span style={{ fontSize: '0.78rem', color: 'var(--text-muted)' }}>
+                    {oficiosResumo.maiorNumeroExistente > 0
+                      ? `Maior ofício já registrado em ${oficiosResumo.ano}: nº ${oficiosResumo.maiorNumeroExistente} (${oficiosResumo.total} no ano)`
+                      : `Nenhum ofício registrado em ${oficiosResumo.ano} — livre para definir qualquer número inicial`}
+                  </span>
+                )}
+              </div>
+              <strong style={{ fontSize: '1.35rem', color: 'var(--primary)', letterSpacing: '0.03em' }}>
+                {`${config.oficioPrefixo ?? 'OF-'}${String(Math.max(1, parseInt(oficioProximoNumero, 10) || 1)).padStart(Math.max(2, Math.min(6, parseInt(config.oficioDigitos, 10) || 3)), '0')}/${new Date().getFullYear()}`}
+              </strong>
+            </div>
+
+            <div className="grid-2-col" style={{ gap: '16px' }}>
+              <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
+                <label style={{ fontWeight: 500, color: 'var(--text-muted)' }}>Prefixo (pode ficar vazio)</label>
+                <input
+                  type="text"
+                  name="oficioPrefixo"
+                  value={config.oficioPrefixo}
+                  onChange={handleChange}
+                  placeholder="Ex.: OF- (ou vazio para 001/2026)"
+                  maxLength={20}
+                  style={{
+                    background: 'rgba(0,0,0,0.2)', border: '1px solid var(--panel-border)',
+                    color: 'var(--text-main)', padding: '12px', borderRadius: '6px', outline: 'none'
+                  }}
+                />
+              </div>
+
+              <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
+                <label style={{ fontWeight: 500, color: 'var(--text-muted)' }}>Quantidade de Dígitos (2 a 6)</label>
+                <input
+                  type="number"
+                  name="oficioDigitos"
+                  min={2}
+                  max={6}
+                  value={config.oficioDigitos}
+                  onChange={handleChange}
+                  style={{
+                    background: 'rgba(0,0,0,0.2)', border: '1px solid var(--panel-border)',
+                    color: 'var(--text-main)', padding: '12px', borderRadius: '6px', outline: 'none'
+                  }}
+                />
+              </div>
+
+              <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
+                <label style={{ fontWeight: 600, color: 'var(--text-main)' }}>
+                  Número Inicial do Ofício (Implantação)
+                </label>
+                <input
+                  type="number"
+                  min={(oficiosResumo?.maiorNumeroExistente || 0) + 1}
+                  max={999999}
+                  value={oficioProximoNumero}
+                  onChange={(e) => setOficioProximoNumero(e.target.value)}
+                  style={{
+                    background: 'rgba(0,0,0,0.2)', border: '1px solid var(--primary)',
+                    color: 'var(--text-main)', padding: '12px', borderRadius: '6px', outline: 'none',
+                    fontWeight: 600
+                  }}
+                />
+                <span style={{ fontSize: '0.78rem', color: 'var(--text-muted)', lineHeight: 1.4 }}>
+                  Informe qual será o <b>próximo número</b> gerado pelo sistema (ex.: informar <b>154</b> fará o próximo ofício ser <b>{`${config.oficioPrefixo ?? 'OF-'}${String(154).padStart(Math.max(2, Math.min(6, parseInt(config.oficioDigitos, 10) || 3)), '0')}/${new Date().getFullYear()}`}</b>).
+                  {oficiosResumo?.maiorNumeroExistente > 0 && ` Mínimo permitido: ${oficiosResumo.maiorNumeroExistente + 1}.`}
+                </span>
+              </div>
+
+              <div style={{ display: 'flex', flexDirection: 'column', gap: '12px', justifyContent: 'center' }}>
+                <label style={{ display: 'flex', alignItems: 'center', gap: '10px', cursor: 'pointer', fontSize: '0.92rem' }}>
+                  <input
+                    type="checkbox"
+                    checked={config.oficioReiniciarAnualmente !== 'false'}
+                    onChange={(e) => setConfig(prev => ({ ...prev, oficioReiniciarAnualmente: String(e.target.checked) }))}
+                    style={{ width: '17px', height: '17px' }}
+                  />
+                  Reiniciar numeração anualmente (a cada virada de ano)
+                </label>
+
+                <label style={{ display: 'flex', alignItems: 'center', gap: '10px', cursor: 'pointer', fontSize: '0.92rem' }}>
+                  <input
+                    type="checkbox"
+                    checked={config.oficioAnonimizadoOcultarSetor === 'true'}
+                    onChange={(e) => setConfig(prev => ({ ...prev, oficioAnonimizadoOcultarSetor: String(e.target.checked) }))}
+                    style={{ width: '17px', height: '17px' }}
+                  />
+                  Ocultar nome do setor em ofícios anonimizados para terceiros
+                </label>
+              </div>
+            </div>
+
+            <div style={{ display: 'flex', justifyContent: 'flex-end' }}>
+              <button
+                type="submit"
+                disabled={savingOficios}
+                style={{
+                  background: 'var(--primary)',
+                  color: '#fff',
+                  border: 'none',
+                  padding: '11px 22px',
+                  borderRadius: '8px',
+                  fontWeight: 600,
+                  cursor: 'pointer',
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: '8px'
+                }}
+              >
+                <Save size={18} /> {savingOficios ? 'Salvando...' : 'Salvar Parâmetros de Ofícios'}
+              </button>
+            </div>
+          </form>
+        </div>
       ) : (
         <div style={{ display: 'flex', flexDirection: 'column', gap: '32px', maxWidth: '800px' }}>
           <header>

@@ -1,13 +1,14 @@
 import React, { useEffect, useState, useMemo } from 'react';
 import axios from 'axios';
-import { AlertCircle, CheckCircle, Clock, ChevronUp, ChevronDown, MessageSquareWarning, TrendingUp, Filter } from 'lucide-react';
+import { AlertCircle, CheckCircle, Clock, ChevronUp, ChevronDown, MessageSquareWarning, TrendingUp, Filter, Hash, ArrowRight } from 'lucide-react';
 import { PieChart, Pie, Cell, BarChart, Bar, XAxis, YAxis, Tooltip, ResponsiveContainer, CartesianGrid } from 'recharts';
 import ModalObservacao from '../components/ModalObservacao';
 
-const Dashboard = ({ userRole, userSector }) => {
+const Dashboard = ({ userRole, userSector, canAccessOficios = false, onNavigate = null }) => {
   const [contracts, setContracts] = useState([]);
   const [itts, setItts] = useState([]);
   const [documentos, setDocumentos] = useState([]);
+  const [oficiosResumo, setOficiosResumo] = useState(null);
   const [setores, setSetores] = useState([]);
   const [selectedSetorId, setSelectedSetorId] = useState('TODOS');
   
@@ -121,6 +122,16 @@ const Dashboard = ({ userRole, userSector }) => {
   };
 
   useEffect(() => {
+    if (!canAccessOficios) {
+      setOficiosResumo(null);
+      return;
+    }
+    axios.get('/api/oficios/resumo')
+      .then(res => setOficiosResumo(res.data || null))
+      .catch(() => setOficiosResumo(null));
+  }, [canAccessOficios]);
+
+  useEffect(() => {
     if (userRole === 'ADMIN' || userRole === 'LEITURA') {
       axios.get('/api/setores').then(res => setSetores(res.data || [])).catch(() => {});
     }
@@ -137,9 +148,9 @@ const Dashboard = ({ userRole, userSector }) => {
         const urlDocs = `/api/documentos${setorQuery}`;
         
         const [resContratos, resItts, resDocs] = await Promise.all([
-          axios.get(urlContratos),
-          axios.get(urlItts),
-          axios.get(urlDocs)
+          axios.get(urlContratos).catch(() => ({ data: [] })),
+          axios.get(urlItts).catch(() => ({ data: [] })),
+          axios.get(urlDocs).catch(() => ({ data: [] }))
         ]);
         
         const dataContratos = resContratos.data;
@@ -347,6 +358,44 @@ const Dashboard = ({ userRole, userSector }) => {
               <span className="metric-value">{formatCurrency(valor)}</span>
             </div>
           ))}
+          {canAccessOficios && oficiosResumo && (
+            <div
+              className="glass-card metric-card"
+              style={{ borderLeft: '4px solid var(--primary)', justifyContent: 'space-between' }}
+            >
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                <span className="metric-title" style={{ display: 'inline-flex', alignItems: 'center', gap: '6px' }}>
+                  <Hash size={15} color="var(--primary)" /> Ofícios ({oficiosResumo.ano})
+                </span>
+                {onNavigate && (
+                  <button
+                    type="button"
+                    onClick={() => onNavigate('oficios')}
+                    style={{
+                      background: 'rgba(79,70,229,0.14)',
+                      color: 'var(--primary)',
+                      border: 'none',
+                      borderRadius: '6px',
+                      padding: '4px 8px',
+                      fontSize: '0.75rem',
+                      fontWeight: 600,
+                      cursor: 'pointer',
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      gap: '4px'
+                    }}
+                  >
+                    Abrir <ArrowRight size={12} />
+                  </button>
+                )}
+              </div>
+              <span className="metric-value">{oficiosResumo.total}</span>
+              <div style={{ fontSize: '0.78rem', color: 'var(--text-muted)', display: 'flex', gap: '10px', flexWrap: 'wrap' }}>
+                <span>Reservados: <strong style={{ color: 'var(--warning)' }}>{oficiosResumo.reservados}</strong></span>
+                <span>Emitidos: <strong style={{ color: 'var(--success)' }}>{oficiosResumo.emitidos}</strong></span>
+              </div>
+            </div>
+          )}
         </div>
       </section>
 
